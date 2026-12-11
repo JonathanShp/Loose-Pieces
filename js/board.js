@@ -40,7 +40,7 @@ const FILES = 'abcdefgh';
 export const THEMES = [['ocean', 'Ocean', '#EEF3F2', '#4FA39A'], ['classic', 'Classic', '#F0D9B5', '#B58863'], ['green', 'Tournament', '#EEEED2', '#769656'], ['blue', 'Ice', '#DEE3E6', '#8CA2AD'], ['purple', 'Grape', '#ECE6FA', '#9C86D6'], ['coral', 'Coral', '#FFF1EC', '#F07A62'], ['night', 'Night', '#A7B0BE', '#4B5563']];
 export const opt = (k, d = true) => S.chess[k] ?? d;
 export function Board({ game, orient = 'w', canMove = () => true, onMove, coords = opt('coords'), dots = opt('dots') }) {
-  const th = THEMES.find((t) => t[0] === (S.chess.theme || 'ocean')) || THEMES[0];
+  const th = THEMES.find((t) => t[0] === (S.chess.theme || 'green')) || THEMES[0];
   const el = h('div', { class: 'board', role: 'grid', 'aria-label': 'Chess board', style: { '--l': th[2], '--d': th[3] } });
   let sel = null, last = null, marks = {}, ghost = null, dragFrom = null;
   const sqName = (r, f) => orient === 'w' ? FILES[f] + (8 - r) : FILES[7 - f] + (r + 1);
@@ -93,7 +93,7 @@ export function capturedRow(g, side) {
 export function boardSettings(onClose) {
   const c = S.chess;
   const themes = h('div', { class: 'themes' });
-  const drawT = () => themes.replaceChildren(...THEMES.map(([id, n, l, d]) => h('button', { class: (c.theme || 'ocean') === id ? 'on' : '', onclick: () => { c.theme = id; save(); drawT(); }, 'aria-label': n },
+  const drawT = () => themes.replaceChildren(...THEMES.map(([id, n, l, d]) => h('button', { class: (c.theme || 'green') === id ? 'on' : '', onclick: () => { c.theme = id; save(); drawT(); }, 'aria-label': n },
     h('div', { class: 'sw' }, h('i', { style: { background: l } }), h('i', { style: { background: d } }), h('i', { style: { background: d } }), h('i', { style: { background: l } })), h('span', null, n))));
   drawT();
   const tog = (k, label, sub) => h('div', { class: 'rowi' }, h('div', { class: 't' }, h('b', null, label), sub ? h('span', null, sub) : null), seg([[true, 'On'], [false, 'Off']], opt(k), (v) => { c[k] = v; save(); }));

@@ -1,6 +1,7 @@
 // Loose Pieces: a 15-minute daily chess trainer. Shell, first-run setup, Today, the session, Plan, Progress, Settings.
 import { h, icon, S, save, route, render, page, row, group, sec, sheet, toast, go, replaceState, confirmSheet, sfx, todayKey, onLeave, keepAwake } from './core.js';
 import { boardSettings } from './board.js';
+import { startFelt } from './felt.js';
 import { puzzleRun, placement, nextLesson, lessonCard, markLesson, nextOpening, openingById, openingTrainer, dueOpenings, opState, ENDGAMES, endState, endgameTrainer, nextEndgame, weakThemes, themeName, dueCount, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS } from './train.js';
 import { checkUser, sync, rapidNow, reviewDue, unanalyzed, analyzeGame, reviewView, ratingChart } from './ccom.js';
 
@@ -286,6 +287,7 @@ function importData() {
   inp.click();
 }
 
+startFelt();
 render();
 if ('serviceWorker' in navigator && location.protocol !== 'file:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
   const had = !!navigator.serviceWorker.controller; let reloaded = false;
