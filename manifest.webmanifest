@@ -1,0 +1,16 @@
+{
+  "name": "Loose Pieces",
+  "short_name": "Loose Pieces",
+  "description": "A 15-minute daily chess trainer: tactics, openings, endgames and your own games.",
+  "id": "./",
+  "start_url": "./#/today",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0C7893",
+  "theme_color": "#0C7893",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
