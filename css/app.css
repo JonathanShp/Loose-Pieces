@@ -5,7 +5,7 @@
 @font-face { font-family: "Inter Tight"; src: url("../fonts/intertight.woff2") format("woff2"); font-weight: 500 900; font-display: swap; }
 
 :root {
-  --water: #17603F;
+  --water: #0E4A3A;
   --ink: #fff; --ink2: rgba(255,255,255,.93); --ink3: rgba(255,255,255,.82);
   --card: #fff;
   --sunk: #EEF2F5;
@@ -587,3 +587,4 @@ details a { color: inherit; }
 .switch:checked { background: var(--good); }
 .switch:checked::after { transform: translateX(20px); }
 label.rowi { cursor: pointer; }
+.bgchk { width: 22px; height: 22px; color: var(--good); flex: none; }

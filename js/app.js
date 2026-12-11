@@ -1,12 +1,22 @@
 // Loose Pieces: a 15-minute daily chess trainer. Shell, first-run setup, Today, the session, Plan, Progress, Settings.
 import { h, icon, S, save, route, render, page, row, group, sec, sheet, toast, go, replaceState, confirmSheet, sfx, todayKey, onLeave, keepAwake } from './core.js';
 import { boardSettings } from './board.js';
-import { startFelt } from './felt.js';
+import { startFelt, setBg, currentBg, BG_LIST } from './felt.js';
 import { puzzleRun, placement, nextLesson, lessonCard, markLesson, nextOpening, openingById, openingTrainer, dueOpenings, opState, ENDGAMES, endState, endgameTrainer, nextEndgame, weakThemes, themeName, dueCount, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS } from './train.js';
 import { checkUser, sync, rapidNow, reviewDue, unanalyzed, analyzeGame, reviewView, ratingChart } from './ccom.js';
 
 const DAY = 864e5;
 document.addEventListener('click', (e) => { const b = e.target.closest?.('button, a[href], [role=button]'); if (b && !b.disabled && !b.closest('.board')) sfx.tap(); }, true);
+
+// ---- background picker (Settings): switches live, remembered on this phone ----
+function bgPicker() {
+  const box = h('div', { class: 'group', role: 'radiogroup', 'aria-label': 'Background' });
+  const draw = () => box.replaceChildren(...BG_LIST.map(([id, name, sub, sw]) => { const on = currentBg() === id;
+    return h('button', { class: 'rowi', role: 'radio', 'aria-checked': on ? 'true' : 'false', onclick: () => { setBg(id); draw(); } },
+      h('div', { class: 'tile', style: { background: sw } }), h('div', { class: 't' }, h('b', null, name), h('span', null, sub)),
+      on ? icon('check', 'bgchk') : null); }));
+  draw(); return box;
+}
 
 // ---- tab bar ----
 const TABS = [['today', 'Today', 'today'], ['train', 'Train', 'knight'], ['plan', 'Plan', 'list'], ['progress', 'Progress', 'target']];
@@ -265,6 +275,7 @@ route(/^settings$/, () => {
   return page({ title: 'Settings', back: 'today' },
     sec('Chess.com'), h('div', { class: 'card stack' }, inp, h('button', { class: 'btn primary', onclick: saveUser }, 'Save and sync'), msg,
       h('p', { class: 'small dim', style: { margin: 0 } }, 'Loose Pieces is not affiliated with Chess.com. It uses Chess.com\'s public data API.')),
+    sec('Background'), bgPicker(),
     sec('Board and sound'), group(row({ icon: 'grid', title: 'Board and pieces', onclick: () => boardSettings() })),
     h('div', { class: 'group', style: { marginTop: 10 } }, h('label', { class: 'rowi' }, h('div', { class: 'tile n' }, icon('bolt')), h('div', { class: 't' }, h('b', null, 'Sound effects'), h('span', null, 'Moves, right and wrong answers')), h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: S.sound !== false, onchange: (e) => { S.sound = e.target.checked; save(); if (S.sound) sfx.ok(); } }))),
     sec('Backup'),
