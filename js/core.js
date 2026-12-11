@@ -206,7 +206,7 @@ export async function render() {
   window.scrollTo(0, path.includes('/') ? 0 : scrollMem[path] || 0);
   onScroll();
 }
-function onScroll() { const nb = $('.navbar'); if (nb) nb.classList.toggle('scrolled', scrollY > 36); }
+function onScroll() { const nb = $('.navbar'); if (nb) nb.classList.toggle('scrolled', scrollY > 36); document.body.classList.toggle('scrolled', scrollY > 4); }
 addEventListener('scroll', onScroll, { passive: true });
 addEventListener('hashchange', render);
 
