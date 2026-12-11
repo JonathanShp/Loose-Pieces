@@ -17,7 +17,7 @@ document.body.append(h('div', { class: 'tabbar' }, h('nav', { 'aria-label': 'Mai
 const WEEK = ['tactics', 'tactics', 'openings', 'endgames', 'tactics', 'openings', 'games']; // Sun..Sat
 const TYPES = {
   tactics: { n: 'Tactics', short: 'Tactics', tl: 'c', tone: 'c-coral', ic: 'target', what: 'A short lesson, then puzzles on that idea, then mixed puzzles at your level.' },
-  openings: { n: 'Openings', short: 'Opening', tl: 'b', tone: 'c-blue', ic: 'book', what: 'Learn or drill one opening line from memory, then older lines that are due.' },
+  openings: { n: 'Openings', short: 'Opening', tl: 'b', tone: 'c-blue', ic: 'book', what: 'Learn or drill one opening line, then play on from it against Stockfish with the plan on screen.' },
   endgames: { n: 'Endgames', short: 'Endgame', tl: 't', tone: 'c-teal', ic: 'flag', what: 'One endgame idea, practiced against Stockfish until you can win it.' },
   games: { n: 'My games', short: 'Games', tl: 'p', tone: 'c-purple', ic: 'search', what: 'Your own Chess.com mistakes, found by Stockfish, as puzzles.' },
 };
@@ -138,7 +138,7 @@ route(/^session$/, () => {
     body.append(openingTrainer(O, { mode: o.mode, onDrilled: () => {
       const due = dueOpenings().filter((id) => id !== O.id);
       more.replaceChildren(h('div', { class: 'btnrow' }, due.length ? h('button', { class: 'btn', onclick: () => { more.replaceChildren(openingTrainer(openingById(due[0]), { mode: 'drill' })); } }, 'Review ' + openingById(due[0]).name) : null,
-        h('button', { class: 'btn primary', onclick: () => { more.replaceChildren(); puzzles(() => ({ pool: 'opening', op: OP_FAMILY[O.id] }), 'Puzzles from this opening'); } }, 'Opening puzzles')));
+        h('button', { class: 'btn', onclick: () => { more.replaceChildren(); puzzles(() => ({ pool: 'opening', op: OP_FAMILY[O.id] }), 'Puzzles from this opening'); } }, 'Opening puzzles')));
     } }), more);
   } else if (ty === 'endgames') {
     const L = nextLesson('e');
