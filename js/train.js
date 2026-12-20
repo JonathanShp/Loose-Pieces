@@ -92,7 +92,7 @@ const tipFor = (P) => { const t = P.th.find((x) => THEME_TIPS[x] && !['mateIn1',
 
 // The three-step routine shown above puzzles until it is a habit (first 40 puzzles), then folded away.
 function howTo() {
-  const steps = [['See their move', 'The grey arrow is what they just played. What does it attack?'], ['Scan', 'Tap Checks, Captures and Threats under the board to see them as arrows.'], ['Forcing first', 'Try checks, then captures, then threats. Play the one that works.']];
+  const steps = [['See their move', 'The coloured squares show what they just played. What does it attack?'], ['Scan', 'Tap Checks, Captures and Threats under the board to see them as arrows.'], ['Forcing first', 'Try checks, then captures, then threats. Play the one that works.']];
   const body = h('div', { class: 'howsteps' }, steps.map(([t, s], k) => h('div', null, h('b', { class: 'num' }, String(k + 1)), h('div', null, h('b', null, t), h('span', null, s)))));
   const foot = h('p', { class: 'small dim', style: { margin: '8px 2px 0' } }, 'Missed puzzles come back tomorrow, then after 3, 7, 21 and 60 days, until you solve them each time.');
   const d = h('details', { class: 'card how' }, h('summary', null, 'How to solve a puzzle'), body, foot);
@@ -208,7 +208,7 @@ function pathBar(o, cur, pick) {
     h('span', { class: 'num' }, stepDone(o, k) ? icon('check') : String(n + 1)), h('b', null, l), h('small', null, stepSub(o, k) || ' '))));
   return h('div', { class: 'stack', style: { gap: 6 } }, el, h('p', { class: 'small muted', style: { margin: '0 4px' } }, OP_WHAT[cur]));
 }
-const legend = () => h('div', { class: 'legend' }, h('span', null, h('i', { class: 'k' }), 'the move'), h('span', null, h('i', { class: 'g' }), 'yours aims at'), h('span', null, h('i', { class: 'r' }), 'theirs aims at'));
+const legend = () => h('div', { class: 'legend' }, h('span', null, h('i', { class: 'g' }), 'yours aims at'), h('span', null, h('i', { class: 'r' }), 'theirs aims at'));
 const bar = (frac) => h('div', { class: 'thinbar' }, h('i', { style: { width: Math.round(frac * 100) + '%' } }));
 
 // Moves and squares named in a plan line, as arrows from a position. "...Ng4" is their move; "on g4" is a square to watch.
@@ -361,9 +361,9 @@ export function playOut(o, { onDone, onNext, title = true } = {}) {
     const drop = before && after ? before.score - after.score : 0;
     if (before && after && drop >= 150 && before.score > -600 && before.score < 9000) {
       mistakes++; sfx.bad(); haptic([30, 40, 30]); thinking = false;
-      const b = before.best; if (b) board.arrows([[m.from, m.to, 'r'], [b.slice(0, 2), b.slice(2, 4), 'g']]);
+      const b = before.best; if (b) board.arrows([[b.slice(0, 2), b.slice(2, 4), 'g']]);
       const prev = hist.at(-2); const better = sanOf(prev, before.best);
-      say('That move costs about ' + (drop >= 9000 ? 'the game' : (drop / 100).toFixed(1) + ' pawns'), `Red: your move. Green: ${better}, what Stockfish wanted. Look at what your move left loose or allowed.`, 'var(--bad)');
+      say('That move costs about ' + (drop >= 9000 ? 'the game' : (drop / 100).toFixed(1) + ' pawns'), `Green: ${better}, what Stockfish wanted. Look at what your move left loose or allowed.`, 'var(--bad)');
       btns.replaceChildren(h('button', { class: 'btn primary', onclick: () => { hist.pop(); g.undo(); mine--; takebacks++; board.last = g.history({ verbose: true }).at(-1); board.mark({}); board.arrows([]); scanB.refresh(); turnText(); setButtons(); } }, 'Take it back'),
         h('button', { class: 'btn', onclick: () => { board.arrows([]); setButtons(); engine(); } }, 'Play on'));
       return;

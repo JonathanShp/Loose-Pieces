@@ -119,11 +119,10 @@ export function aims(g, sq, max = 3) {
   const center = hit.filter((t) => ['d4', 'e4', 'd5', 'e5'].includes(t) && !g.get(t));
   return [...foe, ...weak, ...center].slice(0, max);
 }
-// Arrows for a move just played: the move itself, then what the moved piece now aims at.
+// Arrows for a move just played: what the moved piece now aims at. The move itself shows on the coloured squares.
 export function moveArrows(g, m, mine) {
   if (!m) return [];
-  const out = [[m.from, m.to, 'k']];
-  if (m.flags.includes('k') || m.flags.includes('q')) { const r = m.color === 'w' ? '1' : '8'; out.push(m.flags.includes('k') ? ['h' + r, 'f' + r, 'k'] : ['a' + r, 'd' + r, 'k']); return out; }
+  const out = []; if (m.flags.includes('k') || m.flags.includes('q')) return out;
   for (const t of aims(g, m.to)) out.push([m.to, t, mine ? 'g' : 'r']);
   return out;
 }
@@ -199,7 +198,7 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
   const side = g.turn(); let step = 0, failed = false, solved = false, hinted = false, replaying = false;
   const head = () => h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move');
   const msg = h('div', { class: 'card pzmsg' }, head(), h('div', { class: 'muted' }, prompt || 'Find the best move.'));
-  const preArrow = () => lastPre ? [[lastPre.from, lastPre.to, 'k']] : [];
+  const preArrow = () => [];
   const sols = () => { const t = new Chess(startFen); const out = []; for (const u of P.sol) { let m; try { m = uciMove(t, u); } catch { break; } out.push(m); } return out; };
   const line = () => sols().map((m) => m.san).join(' ');
   const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); onDone?.({ ok: !failed, hinted }); bar.refresh();
@@ -211,9 +210,9 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
     const draw = () => {
       g = new Chess(startFen); for (let j = 0; j < k; j++) g.move(ms[j].san);
       const m = ms[k - 1]; const mine = m ? m.color === side : false;
-      board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine).map((a, j) => (j === 0 ? [a[0], a[1], mine ? 'g' : 'r'] : a)) : preArrow());
+      board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine) : []);
       msg.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (m ? (mine ? ' g' : '') : '') }, m ? (mine ? 'Your move' : 'Their reply') : 'Start'), h('span', { class: 'small dim' }, `${k} of ${ms.length}`)),
-        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'This is the position before your first move. Their last move is the grey arrow.')),
+        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'This is the position before your first move. Their last move is on the coloured squares.')),
         h('div', { class: 'btnrow', style: { marginTop: 8 } }, h('button', { class: 'btn sm', disabled: k === 0, onclick: () => { k--; draw(); } }, 'Back'),
           h('button', { class: 'btn sm primary', onclick: () => { if (k < ms.length) { k++; draw(); } else { k = 0; draw(); } } }, k < ms.length ? 'Next move' : 'From the start')));
     };
@@ -226,7 +225,7 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
       g.move(mv); board.last = m; sound(m); board.mark({}); board.arrows([]); step++;
       if (t.isCheckmate() || step >= P.sol.length) return finish();
       msg.replaceChildren(h('b', { style: { color: 'var(--good)' } }, 'Right. Keep going'), h('div', { class: 'muted' }, 'They will answer, then it is your move again.'));
-      setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.arrows([[r.from, r.to, 'k']]); bar.refresh(); step++; if (step >= P.sol.length) finish(); }, 450);
+      setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.arrows([]); bar.refresh(); step++; if (step >= P.sol.length) finish(); }, 450);
     } else {
       if (!failed) { failed = true; onDone?.({ ok: false, first: true }); }
       haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); setTimeout(() => board.mark({}), 600);
