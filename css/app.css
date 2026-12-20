@@ -641,3 +641,38 @@ body:not(:has(.navbar)) #veil { height: calc(var(--safe-t) + 32px); }
 .planitem .num { background: var(--sunk); color: var(--ink2); }
 .planitem.on { background: var(--good-bg); }
 .planitem.on .num { background: #12A058; color: #fff; }
+
+/* ---- no scroll bar anywhere ---- */
+html, body, * { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* ---- fit mode: training screens fill one phone screen, no page scrolling ---- */
+.bwrap { width: 100%; }
+body.fit { overflow: hidden; overscroll-behavior: none; }
+body.fit .tabbar { display: none; }
+body.fit #view { height: 100dvh; box-sizing: border-box; padding-bottom: calc(var(--safe-b) + 10px); display: flex; flex-direction: column; overflow: hidden; }
+body.fit #view > * { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+body.fit #view .navbar { flex: none; }
+body.fit #view :has(.bwrap) { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+body.fit .stack { gap: 8px; }
+body.fit .bwrap { flex: 1 1 0; min-height: 150px; container-type: size; display: grid; place-items: center; }
+body.fit .bwrap .board { width: min(100cqw, 100cqh); max-width: none; }
+body.fit .card { padding: 12px 14px; }
+body.fit .pzmsg { min-height: 0; }
+body.fit .stepcard { min-height: 0; }
+body.fit .btn { height: 46px; }
+.lessonchip { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; padding: 10px 14px; }
+.lessonchip .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lessonchip .t span { font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink2); }
+.lessonchip .t b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lessonchip .go { font-size: 13px; font-weight: 800; color: #12A058; }
+.planrow { display: flex; align-items: center; gap: 8px; }
+.planrow .lbl { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.75); }
+.planrow button { width: 38px; height: 38px; border-radius: 19px; background: #fff; color: #14130F; font-weight: 800; font-size: 15px; }
+.planrow button.on { background: #12A058; color: #fff; }
+.qbtn { width: 30px; height: 30px; border-radius: 15px; background: rgba(255,255,255,.2); color: #fff; font-weight: 900; font-size: 15px; display: inline-grid; place-items: center; }
+/* compact step bar: one row */
+.path button { flex-direction: row; justify-content: center; gap: 5px; padding: 6px 2px; }
+.path button small { display: none; }
+.path .num { width: 22px; height: 22px; font-size: 12px; flex: none; }
+.path button b { font-size: 12.5px; }

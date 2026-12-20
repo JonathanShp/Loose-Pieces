@@ -90,39 +90,37 @@ const THEME_TIPS = {
 };
 const tipFor = (P) => { const t = P.th.find((x) => THEME_TIPS[x] && !['mateIn1', 'mateIn2', 'mateIn3'].includes(x)) || P.th.find((x) => THEME_TIPS[x]); return t ? THEME_TIPS[t] : null; };
 
-// The three-step routine shown above puzzles until it is a habit (first 40 puzzles), then folded away.
-function howTo() {
-  const steps = [['See their move', 'The coloured squares show what they just played. What does it attack?'], ['Scan', 'Tap Checks, Captures and Threats under the board to see them as arrows.'], ['Forcing first', 'Try checks, then captures, then threats. Play the one that works.']];
-  const body = h('div', { class: 'howsteps' }, steps.map(([t, s], k) => h('div', null, h('b', { class: 'num' }, String(k + 1)), h('div', null, h('b', null, t), h('span', null, s)))));
-  const foot = h('p', { class: 'small dim', style: { margin: '8px 2px 0' } }, 'Missed puzzles come back tomorrow, then after 3, 7, 21 and 60 days, until you solve them each time.');
-  const d = h('details', { class: 'card how' }, h('summary', null, 'How to solve a puzzle'), body, foot);
-  if ((S.pz.n || 0) < 40) d.open = true;
-  return d;
+// How to solve a puzzle: three steps, in a sheet behind the ? button (no text on the puzzle screen itself).
+export function howToSheet(P) {
+  const steps = [['See their move', 'Coloured squares: what they just played.'], ['Scan', 'Tap Checks, Captures, Threats.'], ['Forcing first', 'Checks, then captures, then threats.']];
+  const tags = P ? P.th.filter((t) => THEME_NAMES[t] && !['mate', 'opening', 'endgame'].includes(t)).slice(0, 3) : [];
+  sheet('How to solve', h('div', { class: 'stack' }, h('div', { class: 'howsteps' }, steps.map(([t, s], k) => h('div', null, h('b', { class: 'num' }, String(k + 1)), h('div', null, h('b', null, t), h('span', null, s))))),
+    h('p', { class: 'small dim', style: { margin: 0 } }, 'Misses come back after 1, 3, 7, 21 and 60 days.'),
+    P ? h('p', { class: 'small dim', style: { margin: 0 } }, (tags.map(themeName).join(', ') || 'Mixed') + '. Lichess puzzle ', h('a', { href: 'https://lichess.org/training/' + P.id, target: '_blank', rel: 'noopener' }, P.id), ' (CC0).') : null));
 }
 
 // A run of puzzles inside any screen. `plan` returns options for nextPuzzle per index.
-export function puzzleRun(holder, { plan = () => ({}), onEach, label } = {}) {
-  let i = 0; const avoid = new Set(); let solved = 0, tried = 0; const how = howTo();
-  const statusEl = h('div', { class: 'flex', style: { justifyContent: 'space-between' } });
-  const drawStatus = (P, due) => statusEl.replaceChildren(h('b', null, (label ? label(i) : 'Puzzle ' + (i + 1))), h('span', { class: 'pill' }, due ? 'Review of a miss' : 'Rating ' + P.r));
+export function puzzleRun(holder, { plan = () => ({}), onEach, label, tag } = {}) {
+  let i = 0; const avoid = new Set(); let solved = 0, tried = 0; let cur = null;
+  const statusEl = h('div', { class: 'flex', style: { justifyContent: 'space-between', alignItems: 'center', gap: 8 } });
+  const drawStatus = (P, due) => statusEl.replaceChildren(h('b', { style: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, (label ? label(i) : 'Puzzle ' + (i + 1)) + (tag ? ' · ' + tag : '')),
+    h('span', { class: 'pill' }, due ? 'Review' : String(P.r)), h('button', { class: 'qbtn', 'aria-label': 'How to solve', onclick: () => howToSheet(cur) }, '?'));
   const next = () => {
     const opts = plan(i); const got = nextPuzzle({ ...opts, avoid }) || nextPuzzle({ avoid });
     if (!got) { holder.replaceChildren(h('div', { class: 'empty' }, 'No more puzzles here.')); return; }
-    const { P, due } = got; avoid.add(P.id); drawStatus(P, due); if (i > 0) how.open = false;
+    const { P, due } = got; avoid.add(P.id); cur = P; drawStatus(P, due);
     let counted = false;
-    const v = puzzleView(P, { tip: tipFor(P), prompt: (P.th.includes('mateIn1') ? 'Find mate in 1.' : P.th.includes('mateIn2') ? 'Find mate in 2.' : P.th.includes('mateIn3') ? 'Find mate in 3.' : P.th.includes('defensiveMove') || P.th.includes('equality') ? 'Find the best move. It may be a defensive one.' : 'Find the best move.'),
+    const v = puzzleView(P, { tip: tipFor(P), prompt: (P.th.includes('mateIn1') ? 'Mate in 1.' : P.th.includes('mateIn2') ? 'Mate in 2.' : P.th.includes('mateIn3') ? 'Mate in 3.' : P.th.includes('defensiveMove') || P.th.includes('equality') ? 'Best move. Maybe a defensive one.' : 'Find the best move.'),
       onDone: ({ ok, first }) => { nextBtn.textContent = 'Next'; if (counted) return; counted = true; tried++; if (ok) solved++; recordPuzzle(P, ok, { due }); onEach?.({ P, ok }); } });
     // Skipping before trying is not rated (so fast skipping cannot sink the level), but the puzzle comes back tomorrow.
     const nextBtn = h('button', { class: 'btn primary', onclick: () => { if (!counted) { counted = true; tried++; recordPuzzle(P, false, { due, rated: false }); onEach?.({ P, ok: false }); } i++; next(); } }, 'Skip');
-    const tags = P.th.filter((t) => THEME_NAMES[t] && !['mate', 'opening', 'endgame'].includes(t)).slice(0, 3);
-    holder.replaceChildren(h('div', { class: 'stack', style: { gap: 10 } }, how, statusEl, v.board.el, v.scan, v.msg,
-      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: v.hint }, 'Hint'), h('button', { class: 'btn', onclick: v.show }, 'Show'), nextBtn),
-      h('details', { class: 'small muted' }, h('summary', null, 'Theme and source'), h('p', { style: { margin: '6px 0 0' } }, (tags.map(themeName).join(', ') || 'Mixed') + '. Lichess puzzle ', h('a', { href: 'https://lichess.org/training/' + P.id, target: '_blank', rel: 'noopener' }, P.id), ' (CC0).'))));
+    holder.replaceChildren(h('div', { class: 'stack', style: { gap: 8 } }, statusEl, v.msg, v.board.el, v.scan,
+      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: v.hint }, 'Hint'), h('button', { class: 'btn', onclick: v.show }, 'Show'), nextBtn)));
+    if (S.pz.n === 0 && i === 0) setTimeout(() => howToSheet(P), 400);
   };
   next();
   return { get solved() { return solved; }, get tried() { return tried; } };
 }
-
 route(/^train\/puzzles$/, () => {
   const holder = h('div'); const tq = Q.get('theme'); const theme = tq && puzzles().some((p) => p.th.includes(tq)) ? tq : null;
   const chips = h('div', { class: 'chips', style: { marginTop: '8px' } }, [[null, 'Mixed'], ...weakThemes(4).map((w) => [w.t, themeName(w.t)])].map(([t, l]) => h('a', { class: 'chip' + (theme === t ? ' on' : ''), href: '#/train/puzzles' + (t ? '?theme=' + t : '') }, l)));
@@ -160,6 +158,12 @@ export function lessonCard(L, { onPractice } = {}) {
     onPractice ? h('button', { class: 'btn primary block', onclick: onPractice }, L.e ? 'Practice it' : L.th ? 'Practice: ' + themeName(L.th) : 'Practice with puzzles') : null);
 }
 export const markLesson = (L) => { S.lessons[L.id] = todayKey(); save(); };
+// The lesson as one tappable line; the text opens in a sheet. Practice starts right away underneath.
+export function lessonChip(L) {
+  const src = SOURCES[L.src];
+  const open = () => sheet(L.t, h('div', { class: 'stack' }, L.b.split('\n\n').map((p) => h('p', { style: { margin: 0 } }, p)), src ? h('p', { class: 'small dim', style: { margin: 0 } }, 'Source: ', h('a', { href: src[1], target: '_blank', rel: 'noopener' }, src[0])) : null));
+  return h('button', { class: 'card lessonchip', onclick: open }, h('div', { class: 't' }, h('span', null, 'Lesson'), h('b', null, L.t)), h('span', { class: 'go' }, 'Read'));
+}
 route(/^train\/lessons$/, () => {
   const r = (L) => row({ icon: S.lessons[L.id] ? 'check' : 'book', tone: S.lessons[L.id] ? 'g' : '', title: L.t, sub: L.th ? themeName(L.th) : 'Thinking habit', href: '#/train/lesson/' + L.id });
   return page({ title: 'Lessons', sub: 'One idea each, in the order the coaching guides teach them. The daily session takes the next one.', back: 'train' },
@@ -169,8 +173,10 @@ route(/^train\/lessons$/, () => {
 route(/^train\/lesson\/(\w+)$/, (id) => {
   const L = [...TACTICS, ...ENDINGS].find((x) => x.id === id); if (!L) return page({ title: 'Not found', back: 'train/lessons' });
   const holder = h('div');
-  const practice = () => { markLesson(L); if (L.e) location.hash = '#/train/endgame/' + L.e; else { holder.replaceChildren(); puzzleRun(holder, { plan: () => ({ theme: L.th || null }) }); holder.scrollIntoView({ behavior: 'smooth' }); } };
-  return page({ title: L.t, back: 'train/lessons', large: false }, h('div', { class: 'stack' }, lessonCard(L, { onPractice: practice }), holder));
+  markLesson(L);
+  if (L.e) { const E = ENDGAMES.find((x) => x.id === L.e); if (E) holder.append(endgameTrainer(E, { title: false })); }
+  else puzzleRun(holder, { plan: () => ({ theme: L.th || null }), tag: L.th ? themeName(L.th) : null });
+  return page({ title: L.t, back: 'train/lessons', large: false }, h('div', { class: 'stack' }, lessonChip(L), holder));
 });
 
 // ---------- openings ----------
@@ -188,7 +194,7 @@ export function nextOpening() {
 export function dueOpenings() { const t = todayKey(); return OPENING_ORDER.filter((id) => { const s = opState(id); if (!s.n || s.last === t) return false; const days = (Date.parse(t) - Date.parse(s.last)) / DAY; return days >= [1, 2, 4, 8, 16, 30][Math.min(5, s.n - 1)]; }); }
 // ---------- opening path: Learn, Drill, Play it out, Use it ----------
 const learnedLog = () => (S.chess.learned ||= {});
-const OP_STEPS = [['learn', 'Learn'], ['drill', 'Drill'], ['play', 'Play it out'], ['use', 'Use it']];
+const OP_STEPS = [['learn', 'Learn'], ['drill', 'Drill'], ['play', 'Play'], ['use', 'Use it']];
 const OP_WHAT = {
   learn: 'Step through the line. Arrows show what each move aims at.',
   drill: 'Play your side from memory. Three clean runs on different days and you know it.',
@@ -206,7 +212,7 @@ const stepSub = (o, k) => { const s = opState(o.id); if (k === 'drill' && !s.kno
 function pathBar(o, cur, pick) {
   const el = h('div', { class: 'path', role: 'tablist' }, OP_STEPS.map(([k, l], n) => h('button', { role: 'tab', 'aria-selected': String(k === cur), class: (k === cur ? 'on ' : '') + (stepDone(o, k) ? 'done' : ''), onclick: () => pick(k) },
     h('span', { class: 'num' }, stepDone(o, k) ? icon('check') : String(n + 1)), h('b', null, l), h('small', null, stepSub(o, k) || ' '))));
-  return h('div', { class: 'stack', style: { gap: 6 } }, el, h('p', { class: 'small muted', style: { margin: '0 4px' } }, OP_WHAT[cur]));
+  return el;
 }
 const legend = () => h('div', { class: 'legend' }, h('span', null, h('i', { class: 'g' }), 'yours aims at'), h('span', null, h('i', { class: 'r' }), 'theirs aims at'));
 const bar = (frac) => h('div', { class: 'thinbar' }, h('i', { style: { width: Math.round(frac * 100) + '%' } }));
@@ -225,15 +231,14 @@ export function planArrows(fen, text, me) {
   }
   return out.filter((x, i) => out.findIndex((y) => y[0] === x[0] && y[1] === x[1]) === i);
 }
-// Plan lines you can tap; each draws its moves on `board` from the position `fen()`.
-function planList(o, board, fen, { pick = 0 } = {}) {
-  let on = pick; const items = PLANS[o.id] || [o.idea];
-  const el = h('div', { class: 'card stack plan', style: { gap: 6 } });
-  const draw = () => { el.replaceChildren(h('div', { class: 'flex', style: { justifyContent: 'space-between' } }, h('b', null, 'The plan from here'), h('span', { class: 'small dim' }, 'Tap one to see it')),
-    ...items.map((p, k) => h('button', { class: 'planitem' + (on === k ? ' on' : ''), onclick: () => { on = on === k ? -1 : k; show(); draw(); } }, h('span', { class: 'num' }, String(k + 1)), h('span', null, p)))); };
-  const show = () => board.arrows(on >= 0 ? planArrows(fen(), items[on], o.side) : []);
+// Plan buttons 1, 2, 3: each draws its moves on `board` from the position `fen()` and passes its sentence to `onSay`.
+function planRow(o, board, fen, onSay) {
+  let on = -1; const items = PLANS[o.id] || [o.idea];
+  const el = h('div', { class: 'planrow' });
+  const draw = () => el.replaceChildren(h('span', { class: 'lbl' }, 'Plan'), ...items.map((p, k) => h('button', { class: on === k ? 'on' : '', 'aria-label': 'Plan ' + (k + 1), 'aria-pressed': String(on === k), onclick: () => { on = on === k ? -1 : k; show(); draw(); } }, String(k + 1))));
+  const show = () => { board.arrows(on >= 0 ? planArrows(fen(), items[on], o.side) : []); onSay(on >= 0 ? items[on] : null, on); };
   draw();
-  return { el, show, clear() { on = -1; draw(); } };
+  return { el, pick(k) { on = k; show(); draw(); }, clear() { on = -1; draw(); } };
 }
 
 export function openingTrainer(o, { mode: startMode = 'learn', onDrilled, title = true } = {}) {
@@ -248,24 +253,22 @@ export function openingTrainer(o, { mode: startMode = 'learn', onDrilled, title 
     const k = i - 1; const mine = k >= 0 && mineAt(k);
     const text = i === 0 ? o.idea : (o.notes[k] || (mine ? 'Your move in the line.' : 'Their usual reply.'));
     const tag = i === 0 ? h('span', { class: 'pill' }, 'The idea') : h('span', { class: 'pill' + (mine ? ' g' : '') }, (mine ? 'Your move ' : 'Their move ') + moveLabel(i, o.moves[k]));
-    note.replaceChildren(h('div', { class: 'stepline' }, tag, h('span', { class: 'small dim' }, i ? `${i} of ${N}` : `${N} moves`)), bar(i / N), h('p', { class: 'say' }, text), i ? legend() : null);
+    note.replaceChildren(h('div', { class: 'stepline' }, tag, h('span', { class: 'small dim' }, i ? `${i} of ${N}` : `${N} moves`)), bar(i / N), h('p', { class: 'say' }, text));
   };
   const endOfLine = () => {
     learnedLog()[o.id] ||= todayKey(); save(); board.arrows([]);
     const yours = o.moves.map((s, k) => [s, k]).filter(([, k]) => mineAt(k));
     note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill g' }, 'Line complete'), h('span', { class: 'small dim' }, `${N} of ${N}`)), bar(1),
-      h('p', { class: 'say' }, 'Your moves in this line:'), h('div', { class: 'mvchips' }, yours.map(([s, k]) => h('span', null, moveLabel(k + 1, s)))));
-    ctr.replaceChildren(h('div', { class: 'card stack nextcard', style: { gap: 6 } }, h('span', { class: 'small dim upper' }, 'Next step'), h('b', null, '2. Drill it from memory'),
-      h('p', { class: 'small muted', style: { margin: 0 } }, 'You play your side, the app plays theirs. A wrong move gets a hint after two tries.'),
-      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { setTo(0); learnButtons(); } }, 'Watch again'), h('button', { class: 'btn primary', onclick: () => show('drill') }, 'Start the drill'))));
+      h('p', { class: 'say' }, 'Your moves:'), h('div', { class: 'mvchips' }, yours.map(([s, k]) => h('span', null, moveLabel(k + 1, s)))));
+    ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { setTo(0); learnButtons(); } }, 'Watch again'), h('button', { class: 'btn primary', onclick: () => show('drill') }, 'Next: Drill')));
   };
   const learnButtons = () => { ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', disabled: false, onclick: () => setTo(Math.max(0, i - 1)) }, 'Back'), h('button', { class: 'btn primary', onclick: () => { if (i < N) setTo(i + 1); else endOfLine(); } }, 'Next'))); };
-  const yourTurn = () => ctr.replaceChildren(h('p', { class: 'small muted center', style: { margin: 0 } }, 'Your turn: play the next move of the line. After two wrong tries the piece to move lights up.'));
+  const yourTurn = () => ctr.replaceChildren(h('p', { class: 'small muted center', style: { margin: 0 } }, 'Play your side from memory.'));
   const drillStart = () => { mode = 'drill'; setTo(0); fails = 0; clean = true; yourTurn(); if (o.side === 'b') setTimeout(() => { if (mode === 'drill' && i === 0) setTo(1); }, 400); };
   function drillMove(mv) {
     const exp = o.moves[i]; const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
     if (m.san !== exp) { fails++; clean = false; haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); const at = i; setTimeout(() => { if (i !== at || mode !== 'drill') return; let from = null; try { from = new Chess(g.fen()).move(exp).from; } catch { } board.mark(fails >= 2 && from ? { [from]: 'hint' } : {}); }, 500);
-      note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill bad' }, 'Not this one'), h('span', { class: 'small dim' }, `${i} of ${N}`)), bar(i / N), h('p', { class: 'say' }, fails >= 2 ? 'The piece that moves is lit up.' : 'Try another move. After a second miss, the piece to move lights up.')); return; }
+      note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill bad' }, 'Not this one'), h('span', { class: 'small dim' }, `${i} of ${N}`)), bar(i / N), h('p', { class: 'say' }, fails >= 2 ? 'The lit piece moves.' : 'Try again.')); return; }
     fails = 0; setTo(i + 1); sound(m);
     if (i >= N) return finish();
     const at = i; setTimeout(() => { if (i !== at || mode !== 'drill') return; setTo(i + 1); if (i >= N) finish(); }, 600);
@@ -273,12 +276,9 @@ export function openingTrainer(o, { mode: startMode = 'learn', onDrilled, title 
   const finish = () => {
     const log = opLog(); const t = todayKey(); log[o.id] ||= []; if (clean && log[o.id].at(-1) !== t) log[o.id].push(t); learnedLog()[o.id] ||= t; save(); haptic([40, 40, 40]); sfx.win();
     const s = opState(o.id);
-    ctr.replaceChildren(h('div', { class: 'card stack nextcard', style: { gap: 6 } }, h('b', null, clean ? 'Line complete' : 'Line complete, with help'),
-      h('div', { class: 'runs' }, [0, 1, 2].map((k) => h('i', { class: k < s.n ? 'on' : '' })), h('span', { class: 'small muted' }, s.known ? 'Known' : `${s.n} of 3 clean runs`)),
-      h('p', { class: 'small muted', style: { margin: 0 } }, s.known ? 'You know this line. It comes back now and then for review.' : clean ? 'One clean run a day. Come back tomorrow for the next.' : 'Only clean runs count. Try once more.'),
-      h('span', { class: 'small dim upper', style: { marginTop: 4 } }, 'Next step'), h('b', null, '3. Play it out'),
-      h('p', { class: 'small muted', style: { margin: 0 } }, 'Knowing the moves is half of it. Now play on from here with the plan.'),
-      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: drillStart }, 'Drill again'), h('button', { class: 'btn primary', onclick: () => show('play') }, 'Play it out'))));
+    note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (clean ? ' g' : '') }, clean ? 'Clean run' : 'Done, with help'), h('span', { class: 'small dim' }, `${N} of ${N}`)), bar(1),
+      h('div', { class: 'runs', style: { marginTop: 10 } }, [0, 1, 2].map((k) => h('i', { class: k < s.n ? 'on' : '' })), h('span', { class: 'small muted' }, s.known ? 'Known' : `${s.n} of 3 days`)));
+    ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: drillStart }, 'Drill again'), h('button', { class: 'btn primary', onclick: () => show('play') }, 'Next: Play it')));
     onDrilled?.(clean);
   };
   const learnBox = h('div', { class: 'stack', style: { gap: 10 } }, note, ctr, board.el);
@@ -291,22 +291,18 @@ export function openingTrainer(o, { mode: startMode = 'learn', onDrilled, title 
     wrap.replaceChildren(learnBox); if (v === 'learn') { setTo(0); learnButtons(); } else drillStart();
   }
   show(mode);
-  return h('div', { class: 'stack', style: { gap: 10 } }, h('div', null, title ? h('b', { style: { fontSize: '20px' } }, o.name) : null, h('div', { class: 'small muted' }, (o.side === 'w' ? 'You play White' : 'You play Black') + ' · ' + o.tag)), pathHold, wrap);
+  return h('div', { class: 'stack', style: { gap: 10 } }, title ? h('b', { style: { fontSize: '20px' } }, o.name) : null, pathHold, wrap);
 }
 
-// Step 4: the end position with the plan drawn on it, and four short steps for a real game.
+// Step 4: the end position with the plan drawn on it.
 function useIt(o, onPlay) {
   const g = new Chess(); for (const m of o.moves) g.move(m);
   const board = Board({ game: () => g, orient: o.side, canMove: () => false, onMove: () => { } });
   board.last = g.history({ verbose: true }).at(-1);
-  const pl = planList(o, board, () => g.fen()); pl.show();
-  const steps = [['Play the line', 'Play these moves for as long as your opponent does too.'],
-    ['When they leave it', 'Stop. Ask what their new move attacks, the same scan as in puzzles.'],
-    ['Then use the plan', 'Aim for the ideas above. Develop, castle, and leave nothing loose.'],
-    ['Come back for reviews', 'The line returns after 1, 2, 4, 8, 16 and 30 days. The daily session brings it up.']];
-  return h('div', { class: 'stack', style: { gap: 10 } }, h('p', { class: 'small muted', style: { margin: '0 4px' } }, 'Where the line ends. Tap a plan to see it on the board.'), pl.el, board.el,
-    h('div', { class: 'card' }, h('b', null, 'In your next game'), h('div', { class: 'howsteps', style: { marginTop: 8 } }, steps.map(([t, s], k) => h('div', null, h('b', { class: 'num' }, String(k + 1)), h('div', null, h('b', null, t), h('span', null, s)))))),
-    h('button', { class: 'btn block', onclick: onPlay }, 'Practice: play it out again'));
+  const note = h('div', { class: 'card stepcard' });
+  const say = (t, k) => note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill g' }, t ? 'Plan ' + (k + 1) : 'In a game'), h('span', { class: 'small dim' }, 'When they leave the line')), h('p', { class: 'say' }, t || 'Play the line. When they leave it, see what their move attacks, then follow the plan.'));
+  const pl = planRow(o, board, () => g.fen(), say); pl.pick(0);
+  return h('div', { class: 'stack', style: { gap: 8 } }, note, pl.el, board.el, h('button', { class: 'btn primary block', onclick: onPlay }, 'Practice: play it out'));
 }
 
 // ---------- play it out ----------
@@ -323,10 +319,10 @@ export function playOut(o, { onDone, onNext, title = true } = {}) {
   const me = o.side; const lv = playLevel();
   let g, over, thinking, board, mine, mistakes, takebacks, before, hist, hintT, scanB, pl;
   const holder = h('div'); const scanHold = h('div'); const planHold = h('div');
-  const status = h('div', { class: 'card', style: { minHeight: 88 }, role: 'status', 'aria-live': 'polite' });
+  const status = h('div', { class: 'card', role: 'status', 'aria-live': 'polite' });
   const btns = h('div', { class: 'btnrow' });
   const say = (head, body, color, extra) => status.replaceChildren(h('b', color ? { style: { color } } : null, head), body ? h('div', { class: 'muted', style: { marginTop: 4 } }, body) : null, extra || null);
-  const turnText = () => say(`Your move ${mine + 1} of ${PLAY_MOVES}`, board.arrowList.some((a) => a[2] === 'r') ? 'Red arrows: what their last move aims at. Deal with that first, then follow the plan.' : 'Nothing new is attacked. Follow the plan below.', null, mine === 0 ? legend() : null);
+  const turnText = () => say(`Your move ${mine + 1} of ${PLAY_MOVES}`, board.arrowList.some((a) => a[2] === 'r') ? 'Red: what their move aims at.' : 'Tap Plan 1, 2 or 3 to see the idea.');
   const evalMine = async () => { const a = await analyse(g.fen(), 10); return { best: a.best, score: g.turn() === me ? a.score : -a.score }; };
   const finish = async (why) => {
     over = true; thinking = true; say(why, 'Checking the final position...');
@@ -363,7 +359,7 @@ export function playOut(o, { onDone, onNext, title = true } = {}) {
       mistakes++; sfx.bad(); haptic([30, 40, 30]); thinking = false;
       const b = before.best; if (b) board.arrows([[b.slice(0, 2), b.slice(2, 4), 'g']]);
       const prev = hist.at(-2); const better = sanOf(prev, before.best);
-      say('That move costs about ' + (drop >= 9000 ? 'the game' : (drop / 100).toFixed(1) + ' pawns'), `Green: ${better}, what Stockfish wanted. Look at what your move left loose or allowed.`, 'var(--bad)');
+      say('That costs ' + (drop >= 9000 ? 'the game' : 'about ' + (drop / 100).toFixed(1) + ' pawns'), `Better: ${better} (green arrow).`, 'var(--bad)');
       btns.replaceChildren(h('button', { class: 'btn primary', onclick: () => { hist.pop(); g.undo(); mine--; takebacks++; board.last = g.history({ verbose: true }).at(-1); board.mark({}); board.arrows([]); scanB.refresh(); turnText(); setButtons(); } }, 'Take it back'),
         h('button', { class: 'btn', onclick: () => { board.arrows([]); setButtons(); engine(); } }, 'Play on'));
       return;
@@ -378,14 +374,14 @@ export function playOut(o, { onDone, onNext, title = true } = {}) {
     over = false; thinking = false; mine = 0; mistakes = 0; takebacks = 0; before = null; hist = [g.fen()];
     board = Board({ game: () => g, orient: me, canMove: (col) => !over && !thinking && col === me, onMove });
     const lastM = g.history({ verbose: true }).at(-1); board.last = lastM; board.arrows(lastM && lastM.color !== me ? moveArrows(g, lastM, false) : []);
-    scanB = scanBar(board, () => g); pl = planList(o, board, () => g.fen(), { pick: -1 });
+    scanB = scanBar(board, () => g); pl = planRow(o, board, () => g.fen(), (t, k) => { if (over || thinking) return; t ? say('Plan ' + (k + 1), t) : turnText(); });
     holder.replaceChildren(board.el); scanHold.replaceChildren(scanB.el); planHold.replaceChildren(pl.el); setButtons();
     if (g.turn() !== me) engine(); else { thinking = true; say('Getting ready...', null); evalMine().then((b) => { if (g.history().length !== o.moves.length || mine) return; before = b; thinking = false; turnText(); }).catch(() => { thinking = false; turnText(); }); }
   }
   reset();
   return h('div', { class: 'stack', style: { gap: 10 } },
-    h('div', null, title ? h('b', { style: { fontSize: '20px' } }, o.name + ': play it out') : null, h('div', { class: 'small muted' }, `The line is done. Keep playing for ${PLAY_MOVES} moves against Stockfish ${LEVELS[lv].n} (${LEVELS[lv].elo}).`)),
-    status, holder, scanHold, btns, planHold);
+    title ? h('b', { style: { fontSize: '20px' } }, o.name + ': play it out') : null,
+    status, holder, h('div', { class: 'flex', style: { justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } }, planHold, h('span', { class: 'small', style: { color: 'var(--ink2)' } }, `vs Stockfish ${LEVELS[lv].elo}`)), scanHold, btns);
 }
 
 route(/^train\/openings$/, () => {
@@ -420,12 +416,12 @@ const GOALS = { mate: 'Checkmate', promote: 'Make a new queen', promoteSafe: 'Ma
 export function endgameTrainer(E, { onWin, title = true } = {}) {
   let g, over, thinking, board, plies = 0;
   const me = E.fen.split(' ')[1];
-  const msg = h('div', { class: 'card', style: { minHeight: 70 } });
+  const msg = h('div', { class: 'card' });
   const holder = h('div');
-  const tip = () => { const L = ENDINGS.find((x) => x.e === E.id); msg.replaceChildren(h('b', null, GOALS[E.goal] + (E.goal === 'hold' ? ` for ${E.limit} moves` : ` within ${E.limit} moves`)), L ? h('div', { class: 'muted', style: { marginTop: 4 } }, L.b.split('\n\n')[0]) : null); };
+  const tip = () => { msg.replaceChildren(h('b', null, GOALS[E.goal] + (E.goal === 'hold' ? ` for ${E.limit} moves` : ` within ${E.limit} moves`))); };
   const done = (won, why) => { over = true; if (won) { const l = endLog(); l[E.id] ||= []; l[E.id].push(todayKey()); save(); haptic([40, 40, 80]); sfx.win(); onWin?.(); } else sfx.bad();
     const st = endState(E.id);
-    msg.replaceChildren(h('b', { style: { color: won ? 'var(--good)' : 'var(--bad)' } }, why), h('div', { class: 'muted' }, won ? (st.reliable ? 'Reliable: won on 3 different days.' : `Won ${st.n} time${st.n > 1 ? 's' : ''}. Win it on 3 different days to make it reliable.`) : 'Try again. Use Hint if you are stuck.'), h('div', { class: 'gap8' }), h('button', { class: 'btn primary', onclick: reset }, 'Again')); };
+    msg.replaceChildren(h('b', { style: { color: won ? 'var(--good)' : 'var(--bad)' } }, why), h('div', { class: 'muted' }, won ? (st.reliable ? 'Reliable.' : `Won on ${new Set(endLog()[E.id]).size} of 3 days.`) : 'Try again.'), h('button', { class: 'btn sm primary', style: { marginTop: 8 }, onclick: reset }, 'Again')); };
   const myMoves = () => Math.floor((plies + (me === 'w' ? 1 : 0)) / 2);
   const check = (m, byMe) => {
     if (g.isCheckmate()) return done(g.turn() !== me, g.turn() !== me ? 'Checkmate' : 'You got mated');
@@ -446,7 +442,7 @@ export function endgameTrainer(E, { onWin, title = true } = {}) {
     check(r, false);
   }
   reset();
-  return h('div', { class: 'stack', style: { gap: 10 } }, h('div', null, title ? h('b', { style: { fontSize: '20px' } }, E.n) : null, h('div', { class: 'small muted' }, E.s)), holder, msg,
+  return h('div', { class: 'stack', style: { gap: 8 } }, title ? h('b', { style: { fontSize: '20px' } }, E.n) : null, msg, holder,
     h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: async () => { if (over || thinking) return; const a = await analyse(g.fen(), 16); board.mark({ [a.best.slice(0, 2)]: 'hint', [a.best.slice(2, 4)]: 'hint' }); setTimeout(() => board.mark({}), 2500); } }, 'Hint'), h('button', { class: 'btn', onclick: reset }, 'Restart')));
 }
 export const nextEndgame = () => ENDGAMES.find((e) => !endState(e.id).reliable) || ENDGAMES[Math.floor(Math.random() * ENDGAMES.length)];

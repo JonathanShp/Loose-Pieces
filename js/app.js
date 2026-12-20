@@ -2,7 +2,7 @@
 import { h, icon, S, save, route, render, page, row, group, sec, sheet, toast, go, replaceState, confirmSheet, sfx, todayKey, onLeave, keepAwake } from './core.js';
 import { boardSettings } from './board.js';
 import { startFelt } from './felt.js';
-import { puzzleRun, placement, nextLesson, lessonCard, markLesson, nextOpening, openingById, openingTrainer, dueOpenings, opState, ENDGAMES, endState, endgameTrainer, nextEndgame, weakThemes, themeName, dueCount, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS } from './train.js';
+import { puzzleRun, placement, nextLesson, lessonCard, lessonChip, markLesson, nextOpening, openingById, openingTrainer, dueOpenings, opState, ENDGAMES, endState, endgameTrainer, nextEndgame, weakThemes, themeName, dueCount, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS } from './train.js';
 import { checkUser, sync, rapidNow, reviewDue, unanalyzed, analyzeGame, reviewView, ratingChart } from './ccom.js';
 
 const DAY = 864e5;
@@ -128,19 +128,19 @@ route(/^session$/, () => {
   const tick = () => { if (!clock.isConnected) return; if (clock.tagName === 'A') { rec.sec += (performance.now() - last) / 1000; last = performance.now(); t = setTimeout(tick, 1000); return; } const now = performance.now(); if (!document.hidden) rec.sec += (now - last) / 1000; last = now;
     const left = Math.max(0, SESSION - rec.sec); clock.textContent = left > 0 ? Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0') : 'Done';
     bar.firstChild.style.width = Math.min(100, rec.sec / SESSION * 100) + '%';
-    if (left <= 0 && !shownEnd) { shownEnd = true; rec.done = true; save(); sfx.ok(); endNote.hidden = false; toast('15 minutes done. Finish whenever you like.'); }
+    if (left <= 0 && !shownEnd) { shownEnd = true; rec.done = true; save(); sfx.ok(); toast('15 minutes done. Finish whenever you like.'); }
     if (left <= 0 && clock.tagName !== 'A') { const fin = h('a', { class: 'clock on', href: '#/session/done' }, 'Finish'); clock.replaceWith(fin); clock = fin; }
     if (Math.round(rec.sec) % 10 === 0) save(); t = setTimeout(tick, 500); };
   const endNote = h('div', { class: 'card stack', hidden: true }, h('b', null, 'That is your 15 minutes.'), h('p', { class: 'muted', style: { margin: 0 } }, 'Finish what you are on, or keep going if you like.'), h('a', { class: 'btn primary', href: '#/session/done' }, 'Finish'));
   onLeave(() => { clearTimeout(t); save(); keepAwake(false); }); keepAwake(true);
   const body = h('div', { class: 'stack' });
   const count = { onEach: ({ ok }) => { rec.n++; if (ok) rec.ok++; save(); } };
-  const puzzles = (plan, label) => { const box = h('div'); body.append(sec(label)); body.append(box); puzzleRun(box, { plan, ...count }); box.scrollIntoView?.({ behavior: 'smooth' }); };
+  const puzzles = (plan, label) => { const box = h('div'); body.append(box); puzzleRun(box, { plan, tag: label, ...count }); };
 
   if (ty === 'tactics') {
     const L = nextLesson('t');
-    if (L && rec.lesson !== 'skip') body.append(lessonCard(L, { onPractice: (e) => { markLesson(L); rec.lesson = L.id; save(); body.querySelector('.lesson button')?.remove(); puzzles((i) => (L.th && i < 6 ? { theme: L.th } : { pool: 'tactic' }), L.th ? 'Practice: ' + themeName(L.th) + ', then mixed' : 'Puzzles at your level'); } }));
-    else puzzles(() => ({ pool: 'tactic' }), 'Puzzles at your level');
+    if (L && rec.lesson !== 'skip') { markLesson(L); rec.lesson = L.id; save(); body.append(lessonChip(L)); puzzles((i) => (L.th && i < 6 ? { theme: L.th } : { pool: 'tactic' }), L.th ? themeName(L.th) : null); }
+    else puzzles(() => ({ pool: 'tactic' }), null);
   } else if (ty === 'openings') {
     const o = nextOpening(); const O = openingById(o.id);
     const more = h('div', { class: 'stack' });
@@ -152,8 +152,8 @@ route(/^session$/, () => {
   } else if (ty === 'endgames') {
     const L = nextLesson('e');
     const practice = (E, th) => { const box = h('div', { class: 'stack' }); body.append(box);
-      box.append(endgameTrainer(E, { onWin: () => { } }), h('button', { class: 'btn block', onclick: (e) => { e.currentTarget.remove(); puzzles(() => ({ theme: th || null, pool: 'endgame' }), 'Endgame puzzles'); } }, 'Switch to endgame puzzles')); };
-    if (L) body.append(lessonCard(L, { onPractice: () => { markLesson(L); rec.lesson = L.id; save(); body.querySelector('.lesson button')?.remove(); const E = L.e && ENDGAMES.find((x) => x.id === L.e); if (E) practice(E, L.th); else puzzles(() => ({ theme: L.th, pool: 'endgame' }), 'Practice: ' + themeName(L.th)); } }));
+      box.append(endgameTrainer(E, { onWin: () => { } }), h('button', { class: 'btn block', onclick: () => { box.remove(); puzzles(() => ({ theme: th || null, pool: 'endgame' }), 'Endgames'); } }, 'Switch to endgame puzzles')); };
+    if (L) { markLesson(L); rec.lesson = L.id; save(); body.append(lessonChip(L)); const E = L.e && ENDGAMES.find((x) => x.id === L.e); if (E) practice(E, L.th); else puzzles(() => ({ theme: L.th, pool: 'endgame' }), themeName(L.th)); }
     else practice(nextEndgame(), null);
   } else {
     const status = h('p', { class: 'small', style: { margin: '0 4px', color: 'var(--ink2)' } }); const box = h('div', { class: 'stack' }); body.append(status, box);
@@ -175,8 +175,8 @@ route(/^session$/, () => {
     else { (navigator.onLine ? sync({ onStatus: (s) => status.textContent = s }) : Promise.reject(new Error('offline'))).catch((e) => { status.textContent = (e.message === 'busy' ? 'Chess.com is busy right now.' : 'Could not reach Chess.com.') + ' Using the games already on this phone.'; }).finally(solveLoop); }
   }
   setTimeout(tick, 50);
-  return page({ title: T.n, back: 'today', large: false, right: h('button', { class: 'iconbtn', onclick: () => boardSettings(), 'aria-label': 'Board settings' }, icon('gear')) },
-    h('div', { class: 'stack' }, h('div', { class: 'sessionbar' }, h('div', { class: 'grow' }, h('span', null, T.what)), clock), bar, endNote, body));
+  return page({ title: T.n, back: 'today', large: false, right: clock },
+    h('div', { class: 'stack' }, bar, endNote, body));
 });
 // Lichess OpeningTags family for each line, used to pick puzzles that came from that opening.
 const OP_FAMILY = { italian: 'Italian_Game', italian2: 'Italian_Game', friedliver: 'Italian_Game', twoknightsb: 'Italian_Game', e5black: 'Italian_Game', ruy: 'Ruy_Lopez', ruyb: 'Ruy_Lopez', scotch: 'Scotch_Game', scotchb: 'Scotch_Game', caro: 'Caro-Kann_Defense', caroadv: 'Caro-Kann_Defense', scandi: 'Scandinavian_Defense', frenchadv: 'French_Defense', alapin: 'Sicilian_Defense', qg: 'Queens_Gambit_Declined', qgd: 'Queens_Gambit_Declined', qgdexch: 'Queens_Gambit_Declined', vienna: 'Vienna_Game', viennab: 'Vienna_Game', philidorw: 'Philidor_Defense', englishb: 'English_Opening', london: 'London_System', londonb: 'London_System', londonkid: 'London_System', scholar: 'Kings_Pawn_Game' };

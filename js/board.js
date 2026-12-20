@@ -81,7 +81,8 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
     } else { sel = null; draw(); }
   };
   draw();
-  return { el, draw, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
+  const box = h('div', { class: 'bwrap' }, el);
+  return { el: box, draw, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
 }
 
 // ---------- Arrows ----------
@@ -197,13 +198,13 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
   const startFen = g.fen();
   const side = g.turn(); let step = 0, failed = false, solved = false, hinted = false, replaying = false;
   const head = () => h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move');
-  const msg = h('div', { class: 'card pzmsg' }, head(), h('div', { class: 'muted' }, prompt || 'Find the best move.'));
+  const msg = h('div', { class: 'card pzmsg' }, h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move. '), h('span', { class: 'muted' }, prompt || 'Find the best move.'));
   const preArrow = () => [];
   const sols = () => { const t = new Chess(startFen); const out = []; for (const u of P.sol) { let m; try { m = uciMove(t, u); } catch { break; } out.push(m); } return out; };
   const line = () => sols().map((m) => m.san).join(' ');
   const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); onDone?.({ ok: !failed, hinted }); bar.refresh();
-    msg.replaceChildren(h('b', { style: { color: failed ? 'var(--warn)' : 'var(--good)' } }, failed ? 'Solved, after a miss' : 'Solved'), h('div', { class: 'muted' }, 'Line: ' + line()),
-      h('button', { class: 'btn sm', style: { marginTop: 8 }, onclick: replay }, 'See why it works')); };
+    msg.replaceChildren(h('b', { style: { color: failed ? 'var(--warn)' : 'var(--good)' } }, failed ? 'Solved, after a miss' : 'Solved'),
+      h('button', { class: 'btn sm', style: { float: 'right', marginTop: -8 }, onclick: replay }, 'See why')); };
   // Step through the solution with arrows and one sentence per move.
   function replay() {
     replaying = true; const ms = sols(); let k = 0;
@@ -212,7 +213,7 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
       const m = ms[k - 1]; const mine = m ? m.color === side : false;
       board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine) : []);
       msg.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (m ? (mine ? ' g' : '') : '') }, m ? (mine ? 'Your move' : 'Their reply') : 'Start'), h('span', { class: 'small dim' }, `${k} of ${ms.length}`)),
-        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'This is the position before your first move. Their last move is on the coloured squares.')),
+        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'The start. Their last move is on the coloured squares.')),
         h('div', { class: 'btnrow', style: { marginTop: 8 } }, h('button', { class: 'btn sm', disabled: k === 0, onclick: () => { k--; draw(); } }, 'Back'),
           h('button', { class: 'btn sm primary', onclick: () => { if (k < ms.length) { k++; draw(); } else { k = 0; draw(); } } }, k < ms.length ? 'Next move' : 'From the start')));
     };
@@ -224,12 +225,12 @@ export function puzzleView(P, { onDone, prompt, tip } = {}) {
     if (isWant || t.isCheckmate()) {
       g.move(mv); board.last = m; sound(m); board.mark({}); board.arrows([]); step++;
       if (t.isCheckmate() || step >= P.sol.length) return finish();
-      msg.replaceChildren(h('b', { style: { color: 'var(--good)' } }, 'Right. Keep going'), h('div', { class: 'muted' }, 'They will answer, then it is your move again.'));
+      msg.replaceChildren(h('b', { style: { color: 'var(--good)' } }, 'Right. Keep going.'));
       setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.arrows([]); bar.refresh(); step++; if (step >= P.sol.length) finish(); }, 450);
     } else {
       if (!failed) { failed = true; onDone?.({ ok: false, first: true }); }
       haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); setTimeout(() => board.mark({}), 600);
-      msg.replaceChildren(h('b', { style: { color: 'var(--bad)' } }, 'Not this one'), h('div', { class: 'muted' }, 'Tap Scan below: look at every check, then every capture, then what they threaten.'));
+      msg.replaceChildren(h('b', { style: { color: 'var(--bad)' } }, 'Not this one'), h('div', { class: 'muted' }, 'Tap Scan under the board.'));
     }
   } });
   const bar = scanBar(board, () => g, { base: () => (step === 0 ? preArrow() : []) });

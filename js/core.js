@@ -202,6 +202,8 @@ export async function render() {
   const TAB_OF = { session: 'today', settings: 'today', setup: 'setup', review: 'train' };
   const tab = TAB_OF[path.split('/')[0]] || path.split('/')[0];
   document.body.dataset.tab = tab;
+  // Training screens fit one phone screen: no page scrolling, the board takes the space that is left.
+  document.body.classList.toggle('fit', /^(session|review\/solve|train\/(puzzles|opening\/|endgame\/|lesson\/))/.test(path));
   $$('.tabbar a').forEach((a) => { const on = a.dataset.tab === tab; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   window.scrollTo(0, path.includes('/') ? 0 : scrollMem[path] || 0);
   onScroll();
