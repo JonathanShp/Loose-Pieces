@@ -42,8 +42,9 @@ export const opt = (k, d = true) => S.chess[k] ?? d;
 export function Board({ game, orient = 'w', canMove = () => true, onMove, coords = opt('coords'), dots = opt('dots') }) {
   const th = THEMES.find((t) => t[0] === (S.chess.theme || 'green')) || THEMES[0];
   const el = h('div', { class: 'board', role: 'grid', 'aria-label': 'Chess board', style: { '--l': th[2], '--d': th[3] } });
-  let sel = null, last = null, marks = {}, ghost = null, dragFrom = null;
+  let sel = null, last = null, marks = {}, ghost = null, dragFrom = null, arrows = [];
   const sqName = (r, f) => orient === 'w' ? FILES[f] + (8 - r) : FILES[7 - f] + (r + 1);
+  const xy = (sq) => { const f = FILES.indexOf(sq[0]), r = +sq[1]; return orient === 'w' ? [f + .5, 8.5 - r] : [7.5 - f, r - .5]; };
   const draw = () => {
     const g = game(); const legal = sel ? g.moves({ square: sel, verbose: true }) : [];
     const kingSq = g.inCheck() ? g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn())?.square : null;
@@ -56,6 +57,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
         lm ? h('div', { class: lm.captured ? 'ring' : 'dot' }) : null,
         coords && r === 7 ? h('span', { class: 'co f' }, sq[0]) : null, coords && f === 0 ? h('span', { class: 'co r' }, sq[1]) : null);
     }));
+    if (arrows.length) el.append(arrowSvg(arrows, xy));
   };
   const tryMove = async (from, to) => {
     const g = game(); const ms = g.moves({ square: from, verbose: true }).filter((m) => m.to === to);
@@ -79,7 +81,79 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
     } else { sel = null; draw(); }
   };
   draw();
-  return { el, draw, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, clearSel() { sel = null; } };
+  return { el, draw, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
+}
+
+// ---------- Arrows ----------
+// Each arrow is [from, to, colour]; to = null draws a ring on one square.
+// Colours: g = yours, r = theirs, k = the move just played, y = a square to watch.
+const ACOL = { g: '#12A058', r: '#E5372A', k: '#1E2630', y: '#E8A400' };
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, at) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+function arrowSvg(list, xy) {
+  const svg = sv('svg', { viewBox: '0 0 8 8', class: 'arrows', 'aria-hidden': 'true' });
+  for (const [a, b, c = 'g'] of list) {
+    const col = ACOL[c] || c; const op = c === 'k' ? .45 : .8; const [x1, y1] = xy(a);
+    if (!b || a === b) { svg.append(sv('circle', { cx: x1, cy: y1, r: .43, fill: 'none', stroke: col, 'stroke-width': .1, opacity: op })); continue; }
+    const [x2, y2] = xy(b); const dx = x2 - x1, dy = y2 - y1;
+    const pts = [[x1, y1]]; if (Math.abs(dx * dy) === 2) pts.push(Math.abs(dx) > Math.abs(dy) ? [x2, y1] : [x1, y2]); pts.push([x2, y2]);
+    const unit = (p, q) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1]); return [(q[0] - p[0]) / L, (q[1] - p[1]) / L]; };
+    const u0 = unit(pts[0], pts[1]); pts[0] = [x1 + u0[0] * .22, y1 + u0[1] * .22];
+    const u = unit(pts.at(-2), pts.at(-1)); const tip = [x2 - u[0] * .08, y2 - u[1] * .08]; const base = [tip[0] - u[0] * .42, tip[1] - u[1] * .42];
+    pts[pts.length - 1] = base; const n = [-u[1] * .27, u[0] * .27];
+    svg.append(sv('polyline', { points: pts.map((p) => p.join(',')).join(' '), fill: 'none', stroke: col, 'stroke-width': .18, 'stroke-linejoin': 'round', opacity: op }),
+      sv('polygon', { points: [tip, [base[0] + n[0], base[1] + n[1]], [base[0] - n[0], base[1] - n[1]]].map((p) => p.join(',')).join(' '), fill: col, opacity: op }));
+  }
+  return svg;
+}
+const ALL_SQ = [...FILES].flatMap((f) => [1, 2, 3, 4, 5, 6, 7, 8].map((r) => f + r));
+const NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+// A copy of the position with the other side to move (to ask "what could they do now?").
+export function flipped(g) { const f = g.fen().split(' '); f[1] = f[1] === 'w' ? 'b' : 'w'; f[3] = '-'; try { return new Chess(f.join(' ')); } catch { return null; } }
+// What the piece on `sq` attacks: enemy pieces first (most valuable first), then f7/f2, then the four center squares.
+export function aims(g, sq, max = 3) {
+  const p = g.get(sq); if (!p) return [];
+  const hit = ALL_SQ.filter((t) => t !== sq && g.attackers(t, p.color).includes(sq));
+  const foe = hit.filter((t) => g.get(t)?.color && g.get(t).color !== p.color).sort((a, b) => (VAL[g.get(b).type] || 10) - (VAL[g.get(a).type] || 10));
+  const weak = hit.filter((t) => t === (p.color === 'w' ? 'f7' : 'f2') && !foe.includes(t));
+  const center = hit.filter((t) => ['d4', 'e4', 'd5', 'e5'].includes(t) && !g.get(t));
+  return [...foe, ...weak, ...center].slice(0, max);
+}
+// Arrows for a move just played: the move itself, then what the moved piece now aims at.
+export function moveArrows(g, m, mine) {
+  if (!m) return [];
+  const out = [[m.from, m.to, 'k']];
+  if (m.flags.includes('k') || m.flags.includes('q')) { const r = m.color === 'w' ? '1' : '8'; out.push(m.flags.includes('k') ? ['h' + r, 'f' + r, 'k'] : ['a' + r, 'd' + r, 'k']); return out; }
+  for (const t of aims(g, m.to)) out.push([m.to, t, mine ? 'g' : 'r']);
+  return out;
+}
+// Checks, captures and threats, as arrows. Threats are the other side's captures that win something, and their checks.
+export function scan(g) {
+  const ms = g.moves({ verbose: true });
+  const checks = ms.filter((m) => /[+#]/.test(m.san)).map((m) => [m.from, m.to, 'g']);
+  const caps = ms.filter((m) => m.captured).map((m) => [m.from, m.to, 'g']);
+  const f = flipped(g); let threats = [];
+  if (f && !g.inCheck()) {
+    const me = g.turn();
+    threats = f.moves({ verbose: true }).filter((m) => /[+#]/.test(m.san) || (m.captured && (VAL[m.captured] > VAL[m.piece] || !g.isAttacked(m.to, me) || f.attackers(m.to, me === 'w' ? 'b' : 'w').length > g.attackers(m.to, me).length)))
+      .map((m) => [m.from, m.to, 'r']);
+  }
+  const uniq = (a) => a.filter((x, i) => a.findIndex((y) => y[0] === x[0] && y[1] === x[1]) === i);
+  return { checks: uniq(checks), caps: uniq(caps), threats: uniq(threats) };
+}
+// One plain sentence about a move, from the move itself.
+export function describeMove(g, m, mine) {
+  if (!m) return '';
+  const who = mine ? '' : 'They ';
+  if (m.san.includes('#')) return mine ? 'Checkmate.' : 'They give checkmate.';
+  const bits = [];
+  if (m.captured) bits.push((mine ? 'Takes' : 'take') + ' the ' + NAME[m.captured]);
+  if (m.promotion) bits.push((mine ? 'Makes' : 'make') + ' a new ' + NAME[m.promotion]);
+  if (m.san.includes('+')) bits.push(bits.length ? 'with check' : (mine ? 'Check: they have to answer it' : 'give check'));
+  const two = aims(g, m.to, 6).filter((t) => g.get(t) && g.get(t).color !== m.color && (g.get(t).type === 'k' || VAL[g.get(t).type] >= 3));
+  let s = bits.length ? (mine ? '' : who) + bits.join(' ') + '.' : (mine ? 'A quiet move. Look at what it threatens.' : 'Their reply.');
+  if (mine && two.length >= 2) s += ' It hits two things at once: the ' + two.slice(0, 2).map((t) => NAME[g.get(t).type]).join(' and the ') + '.';
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 export const sound = (m) => { if (!m || !opt('sound')) return; m.captured ? play('chip', { vol: 1.2 }) : play('step'); };
 export const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -106,34 +180,65 @@ export const moveLabel = (ply, san) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '
 // ---------- Puzzle view ----------
 // P = { fen, sol: [uci...] (solver moves at even indexes, replies at odd), pre: optional uci played first by the opponent, prompt }
 // Any checkmating move counts, even if it is not the stored one.
-export function puzzleView(P, { onDone, prompt } = {}) {
-  const g = new Chess(P.fen); let lastPre = null;
+// The Scan row: tap Checks, Captures or Threats to draw them all as arrows. Tap again to clear.
+export function scanBar(board, getG, { base = () => [] } = {}) {
+  let on = null;
+  const el = h('div', { class: 'scan' });
+  const kinds = [['checks', 'Checks'], ['caps', 'Captures'], ['threats', 'Threats']];
+  const draw = () => { const s = scan(getG());
+    el.replaceChildren(h('span', { class: 'lbl' }, 'Scan'), ...kinds.map(([k, l]) => h('button', { class: 'chip sm' + (on === k ? ' on' : '') + (k === 'threats' ? ' them' : ''), 'aria-pressed': String(on === k),
+      onclick: () => { on = on === k ? null : k; board.arrows(on ? (s[k].length ? s[k] : []) : base()); draw(); } }, l, h('i', null, String(s[k].length))))); };
+  draw();
+  return { el, refresh() { on = null; draw(); }, get on() { return on; } };
+}
+
+export function puzzleView(P, { onDone, prompt, tip } = {}) {
+  let g = new Chess(P.fen); let lastPre = null;
   if (P.pre) { try { lastPre = uciMove(g, P.pre); } catch { } }
-  const side = g.turn(); let step = 0, failed = false, solved = false, hinted = false;
+  const startFen = g.fen();
+  const side = g.turn(); let step = 0, failed = false, solved = false, hinted = false, replaying = false;
   const head = () => h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move');
   const msg = h('div', { class: 'card pzmsg' }, head(), h('div', { class: 'muted' }, prompt || 'Find the best move.'));
-  const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); onDone?.({ ok: !failed, hinted });
-    msg.replaceChildren(h('b', { style: { color: failed ? 'var(--warn)' : 'var(--good)' } }, failed ? 'Solved, after a miss' : 'Solved'), h('div', { class: 'muted' }, 'Line: ' + line())); };
-  const line = () => { const t = new Chess(P.fen); if (P.pre) uciMove(t, P.pre); return P.sol.map((u) => { try { return uciMove(t, u).san; } catch { return u; } }).join(' '); };
-  const board = Board({ game: () => g, orient: side, canMove: (c) => !solved && c === side, onMove: (mv) => {
+  const preArrow = () => lastPre ? [[lastPre.from, lastPre.to, 'k']] : [];
+  const sols = () => { const t = new Chess(startFen); const out = []; for (const u of P.sol) { let m; try { m = uciMove(t, u); } catch { break; } out.push(m); } return out; };
+  const line = () => sols().map((m) => m.san).join(' ');
+  const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); onDone?.({ ok: !failed, hinted }); bar.refresh();
+    msg.replaceChildren(h('b', { style: { color: failed ? 'var(--warn)' : 'var(--good)' } }, failed ? 'Solved, after a miss' : 'Solved'), h('div', { class: 'muted' }, 'Line: ' + line()),
+      h('button', { class: 'btn sm', style: { marginTop: 8 }, onclick: replay }, 'See why it works')); };
+  // Step through the solution with arrows and one sentence per move.
+  function replay() {
+    replaying = true; const ms = sols(); let k = 0;
+    const draw = () => {
+      g = new Chess(startFen); for (let j = 0; j < k; j++) g.move(ms[j].san);
+      const m = ms[k - 1]; const mine = m ? m.color === side : false;
+      board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine).map((a, j) => (j === 0 ? [a[0], a[1], mine ? 'g' : 'r'] : a)) : preArrow());
+      msg.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (m ? (mine ? ' g' : '') : '') }, m ? (mine ? 'Your move' : 'Their reply') : 'Start'), h('span', { class: 'small dim' }, `${k} of ${ms.length}`)),
+        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'This is the position before your first move. Their last move is the grey arrow.')),
+        h('div', { class: 'btnrow', style: { marginTop: 8 } }, h('button', { class: 'btn sm', disabled: k === 0, onclick: () => { k--; draw(); } }, 'Back'),
+          h('button', { class: 'btn sm primary', onclick: () => { if (k < ms.length) { k++; draw(); } else { k = 0; draw(); } } }, k < ms.length ? 'Next move' : 'From the start')));
+    };
+    draw();
+  }
+  const board = Board({ game: () => g, orient: side, canMove: (c) => !solved && !replaying && c === side, onMove: (mv) => {
     const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
     const want = P.sol[step]; const isWant = m.from + m.to === want.slice(0, 4) && (!m.promotion || m.promotion === (want[4] || 'q'));
     if (isWant || t.isCheckmate()) {
-      g.move(mv); board.last = m; sound(m); board.draw(); board.mark({}); step++;
+      g.move(mv); board.last = m; sound(m); board.mark({}); board.arrows([]); step++;
       if (t.isCheckmate() || step >= P.sol.length) return finish();
-      setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.draw(); step++; if (step >= P.sol.length) finish(); }, 450);
+      msg.replaceChildren(h('b', { style: { color: 'var(--good)' } }, 'Right. Keep going'), h('div', { class: 'muted' }, 'They will answer, then it is your move again.'));
+      setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.arrows([[r.from, r.to, 'k']]); bar.refresh(); step++; if (step >= P.sol.length) finish(); }, 450);
     } else {
       if (!failed) { failed = true; onDone?.({ ok: false, first: true }); }
       haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); setTimeout(() => board.mark({}), 600);
-      msg.replaceChildren(h('b', { style: { color: 'var(--bad)' } }, 'Not this one'), h('div', { class: 'muted' }, 'Look at checks, captures and threats, for both sides.'));
+      msg.replaceChildren(h('b', { style: { color: 'var(--bad)' } }, 'Not this one'), h('div', { class: 'muted' }, 'Tap Scan below: look at every check, then every capture, then what they threaten.'));
     }
   } });
-  board.last = lastPre;
-  board.draw();
+  const bar = scanBar(board, () => g, { base: () => (step === 0 ? preArrow() : []) });
+  board.last = lastPre; board.arrows(preArrow());
   const api = {
-    board, msg, get solved() { return solved; }, get failed() { return failed; },
+    board, msg, scan: bar.el, get solved() { return solved; }, get failed() { return failed; }, replay,
     hint: () => { if (solved) return; hinted = true; if (!failed) { failed = true; onDone?.({ ok: false, first: true }); } board.mark({ [P.sol[step].slice(0, 2)]: 'hint' }); },
-    show: () => { if (solved) return; hinted = true; if (!failed) { failed = true; onDone?.({ ok: false, first: true }); } const u = P.sol[step]; board.mark({ [u.slice(0, 2)]: 'hint', [u.slice(2, 4)]: 'hint' }); },
+    show: () => { if (solved) return; hinted = true; if (!failed) { failed = true; onDone?.({ ok: false, first: true }); } const u = P.sol[step]; board.mark({ [u.slice(0, 2)]: 'hint', [u.slice(2, 4)]: 'hint' }); board.arrows([[u.slice(0, 2), u.slice(2, 4), 'g']]); },
   };
   return api;
 }

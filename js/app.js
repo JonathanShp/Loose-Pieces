@@ -28,25 +28,34 @@ const SESSION = 15 * 60;
 
 // ---- plan math (sources in data-lessons.js SOURCES) ----
 const START = () => S.setup?.date ? new Date(S.setup.date + 'T00:00') : new Date();
-const END = () => new Date(START().getTime() + 182 * DAY);
-const TARGET = 1700;
+const goal = () => ({ r: S.goal?.r || 1700, m: S.goal?.m || 6 });
+const GDAYS = () => Math.round(goal().m * 30.4);
+const END = () => new Date(START().getTime() + GDAYS() * DAY);
+// Goal picker: a target rating and how many months. Used at first run and from the Plan page.
+function goalPicker() {
+  const g = { ...goal() };
+  const el = h('div', { class: 'stack', style: { gap: 10 } });
+  const draw = () => el.replaceChildren(
+    h('div', null, h('b', null, 'Target Rapid rating'), h('div', { class: 'chips wrap', style: { marginTop: 8 } }, [1000, 1200, 1400, 1700, 2000].map((r) => h('button', { class: 'chip' + (g.r === r ? ' on' : ''), onclick: () => { g.r = r; draw(); } }, String(r))))),
+    h('div', null, h('b', null, 'In how long'), h('div', { class: 'chips wrap', style: { marginTop: 8 } }, [3, 6, 12].map((m) => h('button', { class: 'chip' + (g.m === m ? ' on' : ''), onclick: () => { g.m = m; draw(); } }, m + ' months')))));
+  draw();
+  return { el, save() { S.goal = { r: g.r, m: g.m }; save(); } };
+}
 function pace() {
   const st = S.setup?.rapid0; const now = rapidNow(); if (st == null) return null;
-  const days = Math.max(0, (Date.now() - START()) / DAY); const plan = Math.round(st + (TARGET - st) * Math.min(1, days / 182));
+  const days = Math.max(0, (Date.now() - START()) / DAY); const TARGET = goal().r; const plan = Math.round(st + (TARGET - st) * Math.min(1, days / GDAYS()));
   const h30 = S.ccom.hist.filter((p) => p.t * 1000 > Date.now() - 30 * DAY); const gain30 = h30.length > 1 ? h30.at(-1).r - h30[0].r : null;
   const nextGoal = now == null ? null : Math.min(TARGET, now + Math.max(40, Math.round(((gain30 ?? 40) * 1.1) / 10) * 10));
-  return { st, now, plan, gain30, nextGoal, perMonth: Math.round((TARGET - st) / 6) };
+  return { st, now, plan, gain30, nextGoal, perMonth: Math.round((TARGET - st) / goal().m) };
 }
 
 // ---- first run ----
 route(/^setup$/, () => {
   const holder = h('div');
-  const step1 = () => holder.replaceChildren(h('div', { class: 'stack' },
+  const step1 = () => { const gp = goalPicker(); holder.replaceChildren(h('div', { class: 'stack' },
     h('div', { class: 'hero' }, h('div', { class: 'k' }, 'Loose Pieces'), h('div', { class: 'big' }, '15 minutes a day'), h('div', { class: 'sub' }, 'One topic each day: tactics, openings, endgames or your own games. A clear plan, no streaks.')),
-    h('div', { class: 'card stack' }, h('b', null, 'An honest note first'), h('p', { class: 'muted', style: { margin: 0 } }, 'The goal is 1700 on Chess.com Rapid in 6 months. That is about 150 points a month. In a survey of about 400 players, adults starting near 800 gained a median of about 190 points in a full year, and the top quarter more than 480. So 1700 in 6 months would be far faster than usual.'),
-      h('p', { class: 'muted', style: { margin: 0 } }, 'The app keeps 1700 as the target, shows where you really are, and sets each month\'s next goal from your actual progress.'),
-      h('a', { class: 'small dim', href: SOURCES.gains[1], target: '_blank', rel: 'noopener', style: { display: 'block', padding: '12px 0 4px' } }, 'Source: ' + SOURCES.gains[0])),
-    h('button', { class: 'btn primary block', onclick: step2 }, 'Next')));
+    h('div', { class: 'card stack' }, h('b', { style: { fontSize: '20px' } }, 'What is your goal?'), gp.el),
+    h('button', { class: 'btn primary block', onclick: () => { gp.save(); step2(); } }, 'Next'))); };
   const step2 = () => {
     const inp = h('input', { placeholder: 'Chess.com username', 'aria-label': 'Chess.com username', autocapitalize: 'off', autocorrect: 'off', autocomplete: 'username', spellcheck: false, enterkeyhint: 'go', value: S.ccom.user || '', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); goBtn.click(); } } });
     const msg = h('p', { class: 'small muted', style: { margin: 0 } }, 'Optional. No password: the app reads your public rapid games and rating.');
@@ -205,16 +214,11 @@ route(/^plan$/, () => {
   const p = pace(); const st = START(); const weekNow = Math.floor((Date.now() - st) / (7 * DAY));
   const fmt = (d) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const doneT = TACTICS.filter((l) => S.lessons[l.id]).length; const contentWeek = Math.floor(doneT / 3);
-  return page({ title: 'Plan', sub: `${fmt(st)} to ${fmt(END())}: 1700 Rapid on Chess.com.` },
+  return page({ title: 'Plan', sub: `${fmt(st)} to ${fmt(END())}: ${goal().r} Rapid on Chess.com.` },
     h('div', { class: 'card stack' }, h('b', null, 'Where you stand'),
-      p && p.st >= TARGET ? h('p', { style: { margin: 0 } }, `Started at ${p.st}, already above 1700. Now ${p.now ?? '-'}.`) : p ? h('p', { style: { margin: 0 } }, `Started at ${p.st}. Now ${p.now ?? '-'}. The straight line to 1700 would be at ${p.plan} today, which needs about ${p.perMonth} points a month.` + (p.gain30 != null ? ` Your last 30 days: ${p.gain30 >= 0 ? '+' : ''}${p.gain30}.` : '')) : h('p', { style: { margin: 0 } }, 'Connect Chess.com in Settings to track your rating against the plan.'),
+      p && p.st >= goal().r ? h('p', { style: { margin: 0 } }, `Started at ${p.st}, already above ${goal().r}. Now ${p.now ?? '-'}.`) : p ? h('p', { style: { margin: 0 } }, `Started at ${p.st}. Now ${p.now ?? '-'}. The straight line to ${goal().r} would be at ${p.plan} today, which needs about ${p.perMonth} points a month.` + (p.gain30 != null ? ` Your last 30 days: ${p.gain30 >= 0 ? '+' : ''}${p.gain30}.` : '')) : h('p', { style: { margin: 0 } }, 'Connect Chess.com in Settings to track your rating against the plan.'),
       p?.nextGoal ? h('p', { class: 'muted', style: { margin: 0 } }, `Next 30-day goal: ${p.nextGoal}. It is set from your recent pace (at least +40), so it stays reachable.`) : null),
-    sec('How realistic is 1700 in 6 months?'),
-    h('div', { class: 'card stack' },
-      h('p', { style: { margin: 0 } }, 'Honestly: it would be exceptional. In ChessGoals\' survey of about 400 players, an adult starting at 800 (studying about 4 hours a week) gained a median of +194 points in 12 months; the top quarter gained over +483. Gains slow down as you climb: around 1200 the median was +95 a year.'),
-      h('p', { style: { margin: 0 } }, 'Their beginner plan suggests 4 to 10 hours a week, mostly playing slow games. This app is 15 minutes a day (under 2 hours a week) plus your games, so your Chess.com games matter as much as the training.'),
-      h('p', { class: 'muted', style: { margin: 0 } }, 'A realistic hope for 6 months is +200 to +400. 1700 stays the target; the next-goal number adapts to what you actually do.'),
-      h('p', { class: 'small dim', style: { margin: 0 } }, 'Sources are listed at the bottom of this page.')),
+    h('button', { class: 'btn block', onclick: () => { const gp = goalPicker(); const close = sheet('Your goal', h('div', { class: 'stack' }, gp.el, h('button', { class: 'btn primary block', onclick: () => { gp.save(); close(); render(); } }, 'Save'))); } }, 'Change goal'),
     sec('What the plan is built on'),
     h('div', { class: 'card stack' },
       h('p', { style: { margin: 0 } }, 'Below 1700 most games are lost to unsafe moves, not bad strategy (Dan Heisman). So the core is the safety check and tactics, then endgames. The Chess.com study guides for 600-1000 and 1000-1400 rank tactics first and openings last.'),
@@ -239,8 +243,8 @@ route(/^progress$/, () => {
   const month = sessions.filter(([k]) => Date.parse(k) > Date.now() - 30 * DAY);
   return page({ title: 'Progress', sub: 'Your real numbers, next to the plan.' },
     sec('Chess.com Rapid', c.user ? h('button', { onclick: async (e) => { e.currentTarget.textContent = 'Syncing...'; try { await sync(); } catch { toast('Could not reach Chess.com'); } render(); } }, 'Sync') : null),
-    h('div', { class: 'card' }, c.user ? [ratingChart(pts, p ? { target: TARGET, start: { t: START().getTime(), r: p.st }, end: { t: END().getTime() } } : {}),
-      h('p', { class: 'small muted', style: { margin: '8px 0 0' } }, p ? 'Solid line: your rapid rating after each game. Dashed: the straight line from your start to 1700.' : 'Your rapid rating after each game.')] : h('p', { class: 'muted', style: { margin: 0 } }, 'Add your Chess.com username in Settings.')),
+    h('div', { class: 'card' }, c.user ? [ratingChart(pts, p ? { target: goal().r, start: { t: START().getTime(), r: p.st }, end: { t: END().getTime() } } : {}),
+      h('p', { class: 'small muted', style: { margin: '8px 0 0' } }, p ? 'Solid line: your rapid rating after each game. Dashed: the straight line from your start to your goal.' : 'Your rapid rating after each game.')] : h('p', { class: 'muted', style: { margin: 0 } }, 'Add your Chess.com username in Settings.')),
     c.user && c.record ? h('div', { class: 'card statrow', style: { marginTop: 10 } }, [[c.rapid ?? '-', 'Rapid'], [c.best ?? '-', 'Best'], [Math.round(100 * c.record.win / Math.max(1, c.record.win + c.record.draw + c.record.loss)) + '%', 'Won'], [c.record.win + c.record.draw + c.record.loss, 'Games']].map(([v, l]) => h('div', null, h('b', null, String(v)), h('span', null, l)))) : null,
     sec('Puzzle level'),
     h('div', { class: 'card' }, pz.length > 1 ? ratingChart(pz, { height: 140 }) : h('p', { class: 'muted', style: { margin: 0 } }, `Level ${S.pz.r}. The chart appears after a few days of puzzles.`)),
