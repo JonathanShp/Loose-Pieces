@@ -48,6 +48,12 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, onTap,
   let sel = null, last = null, marks = {}, ghost = null, dragFrom = null, arrows = [], badge = null;
   const sqName = (r, f) => orient === 'w' ? FILES[f] + (8 - r) : FILES[7 - f] + (r + 1);
   const xy = (sq) => { const f = FILES.indexOf(sq[0]), r = +sq[1]; return orient === 'w' ? [f + .5, 8.5 - r] : [7.5 - f, r - .5]; };
+  // Never more than one arrow on the board. A list plays one after the other, twice, then rests on the first. Rings stay.
+  let ai = 0, atm = 0; const isRing = (a) => !a[1] || a[0] === a[1];
+  const shown = () => { const ar = arrows.filter((a) => !isRing(a)); return [...arrows.filter(isRing), ...(ar.length ? [ar[ai % ar.length]] : [])]; };
+  const paintArrows = () => { el.querySelector(':scope > .arrows')?.remove(); const s = shown(); if (s.length) el.append(arrowSvg(s, xy)); };
+  const setArrows = (a) => { clearInterval(atm); arrows = a || []; ai = 0; draw(); const n = arrows.filter((x) => !isRing(x)).length;
+    if (n > 1) atm = setInterval(() => { if (!el.isConnected || ++ai >= n * 2) { ai = 0; clearInterval(atm); } paintArrows(); }, 1500); };
   const draw = () => {
     const g = game(); const legal = sel ? g.moves({ square: sel, verbose: true }) : [];
     const kingSq = g.inCheck() ? g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn())?.square : null;
@@ -60,7 +66,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, onTap,
         lm ? h('div', { class: lm.captured ? 'ring' : 'dot' }) : null,
         coords && r === 7 ? h('span', { class: 'co f' }, sq[0]) : null, coords && f === 0 ? h('span', { class: 'co r' }, sq[1]) : null);
     }));
-    if (arrows.length) el.append(arrowSvg(arrows, xy));
+    paintArrows();
     if (badge) { const [x, y] = xy(badge[0]); el.append(h('i', { class: 'mb ' + badge[1], 'aria-hidden': 'true', style: { left: Math.min(94, (x + .42) * 12.5) + '%', top: Math.max(6, (y - .42) * 12.5) + '%' } }, badge[2] || icon('check'))); }
   };
   const tryMove = async (from, to) => {
@@ -86,7 +92,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, onTap,
   };
   draw();
   const box = h('div', { class: 'bwrap' }, el);
-  return { el: box, draw, get game() { return game(); }, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, badge(b) { badge = b; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
+  return { el: box, draw, get game() { return game(); }, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, badge(b) { badge = b; draw(); }, arrows: setArrows, get arrowList() { return arrows; }, clearSel() { sel = null; } };
 }
 
 // ---------- Arrows ----------
@@ -124,7 +130,7 @@ export function aims(g, sq, max = 3) {
   const center = hit.filter((t) => ['d4', 'e4', 'd5', 'e5'].includes(t) && !g.get(t));
   return [...foe, ...weak, ...center].slice(0, max);
 }
-// Arrows for a move just played: only what it really threatens (the king, or a piece it would win), two at most.
+// Arrows for a move just played: only what it really threatens (the king, or the best piece it would win), one arrow.
 // With no threat, one arrow at f7/f2 if it aims there. Otherwise none: the move itself shows on the coloured squares.
 export function moveArrows(g, m, mine) {
   if (!m) return [];
@@ -132,7 +138,7 @@ export function moveArrows(g, m, mine) {
   const all = aims(g, m.to, 9), foe = m.color === 'w' ? 'b' : 'w';
   const real = all.filter((t) => { const p = g.get(t); return p && p.color === foe && (p.type === 'k' || VAL[p.type] > VAL[m.promotion || m.piece] || !g.attackers(t, foe).length); });
   const weak = all.filter((t) => t === (m.color === 'w' ? 'f7' : 'f2'));
-  for (const t of real.length ? real.slice(0, 2) : weak) out.push([m.to, t, mine ? 'g' : 'r']);
+  for (const t of real.length ? real.slice(0, 1) : weak) out.push([m.to, t, mine ? 'g' : 'r']);
   return out;
 }
 // Checks, captures and threats, as arrows. Threats are the other side's captures that win something, and their checks.
@@ -189,9 +195,9 @@ export const moveLabel = (ply, san) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '
 // ---------- Puzzle view ----------
 // P = { fen, sol: [uci...] (solver moves at even indexes, replies at odd), pre: optional uci played first by the opponent, prompt }
 // Any checkmating move counts, even if it is not the stored one.
-// The Scan row: tap Checks, Captures or Threats to draw them, three arrows at a time. Tap again for the next ones, then to clear.
+// The Scan row: tap Checks, Captures or Threats to draw them, one arrow at a time. Tap again for the next one, then to clear.
 export function scanBar(board, getG, { base = () => [] } = {}) {
-  let on = null, from = 0; const MAX = 3;
+  let on = null, from = 0; const MAX = 1;
   const el = h('div', { class: 'scan', role: 'group', 'aria-label': 'Scan the board' });
   const kinds = [['checks', 'Checks'], ['caps', 'Captures'], ['threats', 'Threats']];
   const draw = () => { const s = scan(getG());

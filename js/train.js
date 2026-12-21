@@ -200,9 +200,9 @@ export function planArrows(fen, text, me) {
     let tt, mv = null; try { tt = new Chess(f.join(' ')); mv = tt.move(san); } catch { }
     if (mv) { out.push([mv.from, mv.to, f[1] === me ? 'g' : 'r']); t = tt; } else if (square) out.push([san, null, 'y']);
   }
-  // Three marks at most, moves before squares, so the board stays readable.
+  // The moves, which the board plays one at a time. Squares only when the plan names no move.
   const uniq = out.filter((x, i) => out.findIndex((y) => y[0] === x[0] && y[1] === x[1]) === i);
-  return [...uniq.filter((x) => x[1]), ...uniq.filter((x) => !x[1])].slice(0, 3);
+  const moves = uniq.filter((x) => x[1]); return moves.length ? moves : uniq.slice(0, 2);
 }
 // Plan buttons 1, 2, 3: each draws its moves on the board and the coach says it.
 function planRow(o, board, fen, onSay) {

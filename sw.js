@@ -1,7 +1,7 @@
 // Offline-first service worker: precache the app and serve it from cache.
 // Chess.com API calls are never cached here; the app keeps what it needs in localStorage.
 // Coach recordings live in their own cache: their names change when the sound changes, so they survive app updates.
-const V = 'loosepieces-v12', VOICE = 'lpvoice-1';
+const V = 'loosepieces-v13', VOICE = 'lpvoice-1';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/intertight.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   ...['analyze', 'app', 'board', 'ccom', 'coach', 'core', 'data-demos', 'data-lessons', 'data-lines', 'data-openings', 'data-openings2', 'data-plans', 'data-puzzles', 'data-voice', 'felt', 'games', 'model', 'openings', 'pieces', 'train'].map((f) => `js/${f}.js`),
   ...['bad', 'bell', 'chip', 'ok', 'select', 'step', 'tap', 'tick', 'win'].map((f) => `sfx/${f}.mp3`), 'vendor/chess.js', 'vendor/stockfish-19-lite-single.js', 'vendor/stockfish-19-lite-single.wasm'];
