@@ -1,223 +1,194 @@
-// Training pieces: puzzle picker with rating and spaced repetition, lessons, openings, endgames.
-import { h, icon, S, save, route, page, row, group, sec, seg, sheet, toast, haptic, sfx, todayKey, Q } from './core.js';
-import { Chess, Board, puzzleView, analyse, engineMove, uciMove, sound, boardSettings, sanOf, LEVELS, moveArrows, scanBar, moveLabel } from './board.js';
+// Training pieces: puzzle picking, taught lessons on the board, vision drills, openings, playing on, endgames.
+import { h, icon, S, save, route, page, sec, sheet, toast, haptic, sfx, todayKey, Q, go } from './core.js';
+import { Chess, Board, puzzleView, analyse, engineMove, uciMove, sound, boardSettings, LEVELS, moveArrows, scanBar, moveLabel, tipOf, VAL } from './board.js';
 import { PZ } from './data-puzzles.js';
-import { OPENINGS, PRINCIPLES, BLUNDER_CHECK } from './data-openings.js';
-import { MORE_OPENINGS, OPENING_ORDER } from './data-openings2.js';
+import { OPENING_ORDER } from './data-openings2.js';
+import { ALL_OPENINGS } from './openings.js';
 import { TACTICS, ENDINGS, SOURCES } from './data-lessons.js';
+import { DEMOS } from './data-demos.js';
 import { PLANS } from './data-plans.js';
-export { TACTICS, ENDINGS, SOURCES, PRINCIPLES, BLUNDER_CHECK };
+import { IDEAS } from './data-lines.js';
+import { coachBox, voiceBtn, hush, L, preload } from './coach.js';
+import { cause } from './analyze.js';
+import * as M from './model.js';
+export { TACTICS, ENDINGS, SOURCES, ALL_OPENINGS, M };
 
 const DAY = 864e5;
-export const ALL_OPENINGS = [...OPENINGS, ...MORE_OPENINGS];
+const C = () => M.initCoach(S);
 export const openingById = (id) => ALL_OPENINGS.find((o) => o.id === id);
+export const btn = (label, onclick, primary) => h('button', { class: 'btn' + (primary ? ' primary' : ''), onclick }, label);
+export const btnrow = (...k) => h('div', { class: 'btnrow' }, ...k);
+// Every training screen has the same frame: coach on top, board, one tool row, one button row. Only the board changes size.
+export const frame = (coach, board, tools, btns) => h('div', { class: 'tframe' }, coach.el || coach, board, tools || null, btns);
 
 // ---------- puzzles ----------
 let _pz;
-export const puzzles = () => _pz ||= PZ.split('\n').map((l) => { const [id, fen, mv, r, th, op] = l.split('|'); const m = mv.split(' '); return { id, fen, pre: m[0], sol: m.slice(1), r: +r, th: th ? th.split(' ') : [], op }; });
-const pz = () => S.pz;
+export const puzzles = () => _pz ||= PZ.split('\n').map((l) => { const [id, fen, mv, r, th, op] = l.split('|'); const m = mv.split(' '); const t = th ? th.split(' ') : []; return { id, fen, pre: m[0], sol: m.slice(1), r: +r, th: t, op, sk: M.skillOf(t) }; });
 export const THEME_NAMES = { hangingPiece: 'Hanging pieces', mateIn1: 'Mate in 1', mateIn2: 'Mate in 2', mateIn3: 'Mate in 3', backRankMate: 'Back rank', fork: 'Forks', pin: 'Pins', skewer: 'Skewers', discoveredAttack: 'Discovered attack', discoveredCheck: 'Discovered check', doubleCheck: 'Double check', capturingDefender: 'Remove the defender', deflection: 'Deflection', attraction: 'Attraction', trappedPiece: 'Trapped piece', smotheredMate: 'Smothered mate', anastasiaMate: "Anastasia's mate", arabianMate: 'Arabian mate', bodenMate: "Boden's mate", hookMate: 'Hook mate', attackingF2F7: 'f2 and f7', intermezzo: 'In-between move', xRayAttack: 'X-ray', interference: 'Interference', clearance: 'Clearance', quietMove: 'Quiet move', defensiveMove: 'Defense', promotion: 'Promotion', advancedPawn: 'Advanced pawn', pawnEndgame: 'Pawn endings', rookEndgame: 'Rook endings', queenEndgame: 'Queen endings', zugzwang: 'Zugzwang', exposedKing: 'Exposed king', kingsideAttack: 'King attack', sacrifice: 'Sacrifice', endgame: 'Endgames', opening: 'Openings', mate: 'Checkmates' };
 export const themeName = (t) => THEME_NAMES[t] || t;
-const TRACKED = Object.keys(THEME_NAMES);
 
-// Pick the next puzzle. Due misses come back first (spaced repetition), then fresh puzzles near your puzzle rating.
-export function nextPuzzle({ theme = null, pool = null, op = null, allowDue = true, avoid = new Set() } = {}) {
-  const st = pz(); const now = Date.now(); const all = puzzles();
-  if (allowDue) {
-    const due = Object.entries(st.miss).filter(([id, m]) => m.due <= now && !avoid.has(id)).sort((a, b) => a[1].due - b[1].due);
-    for (const [id] of due) { const P = all.find((p) => p.id === id); if (P && (!theme || P.th.includes(theme))) return { P, due: true }; }
-  }
-  const fits = (p) => !avoid.has(p.id) && (!theme || p.th.includes(theme)) && (!op || p.op.startsWith(op)) &&
-    (!pool || (pool === 'endgame' ? p.th.includes('endgame') : pool === 'opening' ? p.th.includes('opening') : !p.th.includes('endgame')));
-  const fresh = (p) => !st.seen[p.id] || now - st.seen[p.id] > 120 * DAY;
-  let cand = all.filter((p) => fits(p) && fresh(p)); if (!cand.length) cand = all.filter(fits); if (!cand.length) return null;
-  // weaker themes come up a bit more often in mixed practice
-  const weak = !theme ? weakThemes(3).map((x) => x.t) : [];
-  const target = st.r;
-  const score = (p) => Math.abs(p.r - target) + Math.random() * 120 - (weak.some((w) => p.th.includes(w)) ? 60 : 0);
-  let best = null, bs = 1e9; for (const p of cand) { const s = score(p); if (s < bs) { bs = s; best = p; } }
-  return { P: best, due: false };
+// Pick the next puzzle: due misses first, then a fresh one of the right skill where you should succeed about `p` of the time.
+export function nextPuzzle({ skill = null, theme = null, pool = null, op = null, p = .8, allowDue = true, avoid = new Set() } = {}) {
+  const st = S.pz, c = C(), now = Date.now(), all = puzzles();
+  if (allowDue) for (const [id] of Object.entries(st.miss).filter(([id, m]) => m.due <= now && !avoid.has(id)).sort((a, b) => a[1].due - b[1].due)) { const P = all.find((x) => x.id === id); if (P && (!theme || P.th.includes(theme)) && (!skill || P.sk === skill)) return { P, due: true }; }
+  const fits = (x) => !avoid.has(x.id) && (!theme || x.th.includes(theme)) && (!skill || x.sk === skill) && (!op || x.op.startsWith(op)) && (!pool || (pool === 'endgame' ? x.th.includes('endgame') : pool === 'opening' ? x.th.includes('opening') : !x.th.includes('endgame')));
+  const fresh = (x) => !st.seen[x.id] || now - st.seen[x.id] > 120 * DAY;
+  let cand = all.filter((x) => fits(x) && fresh(x)); if (!cand.length) cand = all.filter(fits); if (!cand.length) return null;
+  const at = (x) => Math.abs(x.r - M.ratingFor(M.theta(c, x.sk), p));
+  for (let w = 60; w < 2400; w += 40) { const near = cand.filter((x) => at(x) <= w); if (near.length >= Math.min(4, cand.length)) return { P: near[Math.floor(Math.random() * near.length)], due: false }; }
+  return { P: cand.sort((a, b) => at(a) - at(b))[0], due: false };
 }
-// Record a result. Rating: Elo against the puzzle's Lichess rating, with a step that shrinks as the rating settles.
-export function recordPuzzle(P, ok, { due = false, rated = true } = {}) {
-  const st = pz(); const now = Date.now();
-  st.seen[P.id] = now; st.n++; st.th ||= {};
-  for (const t of P.th) if (TRACKED.includes(t)) { const x = st.th[t] ||= [0, 0]; x[0]++; if (!ok) x[1]++; }
-  if (rated && !due) {
-    const E = 1 / (1 + 10 ** ((P.r - st.r) / 400)); const K = Math.max(16, Math.min(64, st.rd / 4));
-    st.r = Math.round(Math.max(300, st.r + K * ((ok ? 1 : 0) - E))); st.rd = Math.max(60, Math.round(st.rd * .96));
-    const day = todayKey(); const last = st.hist.at(-1); if (last && last.d === day) last.r = st.r; else st.hist.push({ d: day, r: st.r });
-  }
+// Record a first attempt. `label` is what the screen gave away; repeats of a missed puzzle never move the rating.
+export function recordPuzzle(P, ok, { due = false, rated = true, label = null } = {}) {
+  const st = S.pz, now = Date.now(), c = C(); M.ageTo(c, now); st.seen[P.id] = now; st.n++;
+  if (rated && !due) { M.update(c, P.sk, P.r, ok, { w: M.weightFor(label, ok) }); st.r = Math.round(c.G); const day = todayKey(); const last = st.hist.at(-1); if (last && last.d === day) last.r = st.r; else st.hist.push({ d: day, r: st.r }); }
   if (!ok) st.miss[P.id] = { due: now + DAY, k: 0 };
-  else if (st.miss[P.id]) { const m = st.miss[P.id]; if (m.due <= now) { m.k++; if (m.k >= 4) delete st.miss[P.id]; else m.due = now + [3, 7, 21, 60][m.k - 1] * DAY; } }
+  else if (st.miss[P.id]) { const m = st.miss[P.id]; if (m.due <= now) { m.k++; if (m.k >= 4) delete st.miss[P.id]; else m.due = now + [3, 7, 21][m.k - 1] * DAY; } }
   save();
 }
 export const dueCount = () => Object.values(S.pz.miss).filter((m) => m.due <= Date.now()).length;
-export function weakThemes(n = 5) {
-  const th = S.pz.th || {};
-  return Object.entries(th).filter(([t, [a]]) => a >= 4 && !['mate', 'endgame', 'opening'].includes(t)).map(([t, [a, m]]) => ({ t, a, m, rate: (m + 1) / (a + 2) })).sort((x, y) => y.rate - x.rate).slice(0, n);
-}
 
-// One line per idea, shown when you step through a solved puzzle.
-const THEME_TIPS = {
-  fork: 'The idea is a fork: one piece attacks two things at once, and they can only save one.',
-  pin: 'The idea is a pin: a piece cannot move without exposing something worth more behind it.',
-  skewer: 'The idea is a skewer: attack a big piece, and when it moves, take what was behind it.',
-  discoveredAttack: 'The idea is a discovered attack: moving one piece opens a line for another.',
-  discoveredCheck: 'The idea is a discovered check: moving one piece uncovers check from another, so the moved piece can do damage.',
-  doubleCheck: 'The idea is a double check: two pieces give check at once, so only a king move helps.',
-  hangingPiece: 'The idea: something was left undefended. Count attackers and defenders, then take it.',
-  backRankMate: 'The idea is a back-rank mate: the king is trapped behind its own pawns.',
-  mateIn1: 'Mate in one: try every check first.', mateIn2: 'Mate in two: start with checks and keep their king boxed in.', mateIn3: 'Mate in three: forcing moves only, checks first.',
-  smotheredMate: 'The idea is a smothered mate: the king is boxed in by its own pieces and a knight mates.',
-  capturingDefender: 'The idea: remove the defender. Take the piece that guards something, then win what it guarded.',
-  deflection: 'The idea is a deflection: force a defender away from the square it guards.',
-  attraction: 'The idea is attraction: lure the king or a piece onto a bad square.',
-  trappedPiece: 'The idea: a piece has no safe square left, so attack it.',
-  intermezzo: 'The idea is an in-between move: before the expected recapture, play something stronger first.',
-  xRayAttack: 'The idea is an x-ray: a piece works through another piece on the same line.',
-  interference: 'The idea is interference: put a piece between a defender and what it defends.',
-  clearance: 'The idea is clearance: move a piece out of the way so another can use its square or line.',
-  quietMove: 'The idea is a quiet move: no check or capture, but it makes a threat they cannot meet.',
-  promotion: 'The idea is promotion: getting a pawn to the last rank is worth almost a queen.',
-  advancedPawn: 'The idea: a far-advanced pawn is close to becoming a queen, so it ties their pieces down.',
-  sacrifice: 'The idea is a sacrifice: give up material to get something bigger.',
-  attackingF2F7: 'The idea: f2 and f7 start the game guarded only by the king, so they are easy targets.',
-  exposedKing: 'The idea: their king has no pawn cover, so checks come with gain.',
-  kingsideAttack: 'The idea: bring more attackers near their king than it has defenders.',
-  defensiveMove: 'The idea: first stop their threat. The best move here is a defensive one.',
-  zugzwang: 'The idea is zugzwang: every move they have makes their position worse.',
-};
-const tipFor = (P) => { const t = P.th.find((x) => THEME_TIPS[x] && !['mateIn1', 'mateIn2', 'mateIn3'].includes(x)) || P.th.find((x) => THEME_TIPS[x]); return t ? THEME_TIPS[t] : null; };
-
-// How to solve a puzzle: three steps, in a sheet behind the ? button (no text on the puzzle screen itself).
-export function howToSheet(P) {
-  const steps = [['See their move', 'Coloured squares: what they just played.'], ['Scan', 'Tap Checks, Captures, Threats.'], ['Forcing first', 'Checks, then captures, then threats.']];
-  const tags = P ? P.th.filter((t) => THEME_NAMES[t] && !['mate', 'opening', 'endgame'].includes(t)).slice(0, 3) : [];
-  sheet('How to solve', h('div', { class: 'stack' }, h('div', { class: 'howsteps' }, steps.map(([t, s], k) => h('div', null, h('b', { class: 'num' }, String(k + 1)), h('div', null, h('b', null, t), h('span', null, s))))),
-    h('p', { class: 'small dim', style: { margin: 0 } }, 'Misses come back after 1, 3, 7, 21 and 60 days.'),
-    P ? h('p', { class: 'small dim', style: { margin: 0 } }, (tags.map(themeName).join(', ') || 'Mixed') + '. Lichess puzzle ', h('a', { href: 'https://lichess.org/training/' + P.id, target: '_blank', rel: 'noopener' }, P.id), ' (CC0).') : null));
-}
-
-// A run of puzzles inside any screen. `plan` returns options for nextPuzzle per index.
-export function puzzleRun(holder, { plan = () => ({}), onEach, label, tag } = {}) {
-  let i = 0; const avoid = new Set(); let solved = 0, tried = 0; let cur = null;
-  const statusEl = h('div', { class: 'flex', style: { justifyContent: 'space-between', alignItems: 'center', gap: 8 } });
-  const drawStatus = (P, due) => statusEl.replaceChildren(h('b', { style: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, (label ? label(i) : 'Puzzle ' + (i + 1)) + (tag ? ' · ' + tag : '')),
-    h('span', { class: 'pill' }, due ? 'Review' : String(P.r)), h('button', { class: 'qbtn', 'aria-label': 'How to solve', onclick: () => howToSheet(cur) }, '?'));
+// A run of puzzles. `plan(i)` gives nextPuzzle options plus `label` (what the user was told). `count` ends the run.
+export function puzzleRun(holder, { plan = () => ({}), count = Infinity, stop = null, onEach, onEnd, name = 'Puzzle', intro = null } = {}) {
+  let i = 0; const avoid = new Set(), run = []; let last = null; const coach = coachBox(); const slot = h('div', { class: 'bslot' }), tools = h('div', { class: 'tools' }), row = h('div', { class: 'btnrow' });
+  holder.replaceChildren(frame(coach, slot, tools, row));
   const next = () => {
-    const opts = plan(i); const got = nextPuzzle({ ...opts, avoid }) || nextPuzzle({ avoid });
-    if (!got) { holder.replaceChildren(h('div', { class: 'empty' }, 'No more puzzles here.')); return; }
-    const { P, due } = got; avoid.add(P.id); cur = P; drawStatus(P, due);
-    let counted = false;
-    const v = puzzleView(P, { tip: tipFor(P), prompt: (P.th.includes('mateIn1') ? 'Mate in 1.' : P.th.includes('mateIn2') ? 'Mate in 2.' : P.th.includes('mateIn3') ? 'Mate in 3.' : P.th.includes('defensiveMove') || P.th.includes('equality') ? 'Best move. Maybe a defensive one.' : 'Find the best move.'),
-      onDone: ({ ok, first }) => { nextBtn.textContent = 'Next'; if (counted) return; counted = true; tried++; if (ok) solved++; recordPuzzle(P, ok, { due }); onEach?.({ P, ok }); } });
-    // Skipping before trying is not rated (so fast skipping cannot sink the level), but the puzzle comes back tomorrow.
-    const nextBtn = h('button', { class: 'btn primary', onclick: () => { if (!counted) { counted = true; tried++; recordPuzzle(P, false, { due, rated: false }); onEach?.({ P, ok: false }); } i++; next(); } }, 'Skip');
-    holder.replaceChildren(h('div', { class: 'stack', style: { gap: 8 } }, statusEl, v.msg, v.board.el, v.scan,
-      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: v.hint }, 'Hint'), h('button', { class: 'btn', onclick: v.show }, 'Show'), nextBtn)));
-    if (S.pz.n === 0 && i === 0) setTimeout(() => howToSheet(P), 400);
+    if (i >= count || (i && stop?.())) return onEnd?.({ run, last });
+    const o = plan(i); const p = M.targetP(run); const { P, due } = nextPuzzle({ p, ...o, avoid }) || nextPuzzle({ p, avoid, allowDue: false }) || nextPuzzle({ allowDue: false });
+    avoid.add(P.id); let counted = false; const n = i;
+    const twoMiss = run.length >= 2 && !run.at(-1) && !run.at(-2), hot = run.length >= 4 && run.slice(-4).every(Boolean) && run.length % 4 === 0;
+    const mark = (ok, rated = true) => { if (counted) return; counted = true; run.push(ok); recordPuzzle(P, ok, { due, rated, label: o.label || null }); onEach?.({ P, ok }); };
+    const done = () => { if (v.solved) last = { P, fen: v.fen, side: v.side }; i++; next(); };
+    const solvedBtns = () => row.replaceChildren(btn('See why', () => v.replay(({ back, next: nx }) => row.replaceChildren(h('button', { class: 'btn', disabled: !back, onclick: back || (() => { }) }, 'Previous'), nx ? btn('Next move', nx, true) : btn('Continue', done, true)))), btn(i + 1 >= count ? 'Continue' : 'Next', done, true));
+    const v = puzzleView(P, { coach, nudge: L.nudge[P.sk], tip: tipOf(P.th), intro: i === 0 && intro ? intro : twoMiss ? L.easier : hot ? L.harder : null, kick: `${name} ${n + 1}${count < 99 ? ' of ' + count : ''}`, right: due ? 'Again' : String(P.r), onDone: ({ ok }) => mark(ok), onSolved: solvedBtns });
+    slot.replaceChildren(v.board.el); tools.replaceChildren(v.scan);
+    row.replaceChildren(btn('Hint', () => v.hint()), btn('Skip', () => { mark(false, false); done(); }));
   };
-  next();
-  return { get solved() { return solved; }, get tried() { return tried; } };
+  next(); return { get run() { return run; } };
 }
+// Unlabelled practice: the skill is chosen by the coach, never shown.
+export const mixPlan = (c, pool = M.TACTICAL) => { const skill = M.pickMixed(c, pool); return { skill: skill === 'hang' ? 'free' : skill }; };
 route(/^train\/puzzles$/, () => {
-  const holder = h('div'); const tq = Q.get('theme'); const theme = tq && puzzles().some((p) => p.th.includes(tq)) ? tq : null;
-  const chips = h('div', { class: 'chips', style: { marginTop: '8px' } }, [[null, 'Mixed'], ...weakThemes(4).map((w) => [w.t, themeName(w.t)])].map(([t, l]) => h('a', { class: 'chip' + (theme === t ? ' on' : ''), href: '#/train/puzzles' + (t ? '?theme=' + t : '') }, l)));
-  puzzleRun(holder, { plan: () => ({ theme }) });
-  return page({ title: theme ? themeName(theme) : 'Puzzles', back: 'train', large: false }, h('div', { class: 'stack' }, chips, holder));
+  const holder = h('div'); const tq = Q.get('theme'), sq = Q.get('skill'); const theme = tq && puzzles().some((p) => p.th.includes(tq)) ? tq : null; const skill = M.SKILLS[sq] ? sq : null; const c = C();
+  puzzleRun(holder, { plan: (i) => (theme ? { theme, label: theme } : skill ? { skill, label: skill } : i % 6 === 5 ? { skill: M.probe(c, [...M.TACTICAL.filter((s) => s !== 'hang'), ...M.ENDSK]) } : mixPlan(c)) });
+  return page({ title: theme ? themeName(theme) : skill ? M.skillName(skill) : 'Puzzles', back: 'train', large: false, right: voiceBtn() }, holder);
 });
 
-// ---------- placement test ----------
-// A staircase: right answer steps up, wrong steps down, with smaller steps each time. About 10 puzzles.
+// ---------- placement ----------
+// Ten puzzles that step up when you solve and down when you miss, with smaller steps each time.
 export function placement(holder, onDone) {
-  const steps = [200, 150, 120, 100, 80, 70, 60, 50, 40, 40]; let r = 800, k = 0; const seenR = []; const avoid = new Set();
+  const steps = [200, 150, 120, 100, 80, 70, 60, 50, 40, 40]; let r = 800, k = 0; const seenR = [], avoid = new Set(); const coach = coachBox(); const slot = h('div', { class: 'bslot' }), tools = h('div', { class: 'tools' }), row = h('div', { class: 'btnrow' });
+  holder.replaceChildren(frame(coach, slot, tools, row));
   const ask = () => {
-    if (k >= steps.length) { const est = Math.round((seenR.slice(-4).reduce((a, b) => a + b, 0) / 4 + r) / 2 / 10) * 10; S.pz.r = est; S.pz.rd = 150; S.pz.hist.push({ d: todayKey(), r: est }); save(); return onDone(est); }
-    const cand = puzzles().filter((p) => !p.th.includes('endgame') && p.sol.length <= 3 && !avoid.has(p.id));
-    let P = cand[0], bs = 1e9; for (const p of cand) { const s = Math.abs(p.r - r) + Math.random() * 40; if (s < bs) { bs = s; P = p; } }
-    avoid.add(P.id); seenR.push(P.r);
-    let done = false;
-    const v = puzzleView(P, { prompt: 'Find the best move. Skip if you do not see it.', onDone: ({ ok }) => { if (done) return; done = true; S.pz.seen[P.id] = Date.now(); r += ok ? steps[k] : -steps[k]; r = Math.max(400, Math.min(2100, r)); k++; setTimeout(ask, ok ? 900 : 1200); } });
-    holder.replaceChildren(h('div', { class: 'stack', style: { gap: 10 } },
-      h('div', { class: 'flex', style: { justifyContent: 'space-between' } }, h('b', null, `Placement ${k + 1} of ${steps.length}`), h('div', { class: 'days', style: { flex: '0 0 120px', marginTop: 0 } }, steps.map((_, i) => h('b', { class: i < k ? 'on' : i === k ? 'now' : '' })))),
-      v.board.el, v.msg, h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { if (done) return; done = true; r -= steps[k]; r = Math.max(400, r); k++; ask(); } }, 'I do not see it'))));
+    if (k >= steps.length) { const est = Math.round((seenR.slice(-4).reduce((a, b) => a + b, 0) / 4 + r) / 2 / 10) * 10; const c = C(); c.G = est; c.VG = 150 ** 2; S.pz.r = est; S.pz.hist.push({ d: todayKey(), r: est }); save(); return onDone(est); }
+    const cand = puzzles().filter((p) => !p.th.includes('endgame') && p.sol.length <= 3 && !avoid.has(p.id)); let P = cand[0], bs = 1e9; for (const p of cand) { const s = Math.abs(p.r - r) + Math.random() * 40; if (s < bs) { bs = s; P = p; } }
+    avoid.add(P.id); seenR.push(P.r); let done = false; const step = (ok, wait) => { if (done) return; done = true; r = Math.max(400, Math.min(2100, r + (ok ? steps[k] : -steps[k]))); k++; setTimeout(ask, wait); };
+    const v = puzzleView(P, { coach, intro: k === 0 ? L.place : null, kick: `Puzzle ${k + 1} of ${steps.length}`, right: '', onDone: ({ ok }) => { S.pz.seen[P.id] = Date.now(); step(ok, 1000); } });
+    slot.replaceChildren(v.board.el); tools.replaceChildren(v.scan); row.replaceChildren(btn('I do not see it', () => step(false, 0)));
   };
   ask();
 }
 
-// ---------- lessons ----------
-export const nextLesson = (track) => (track === 'e' ? ENDINGS : TACTICS).find((l) => !S.lessons[l.id]);
-export function lessonCard(L, { onPractice } = {}) {
-  const src = SOURCES[L.src];
-  return h('div', { class: 'card stack lesson' },
-    h('div', { class: 'small dim', style: { fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.08em' } }, 'Lesson'),
-    h('h2', { style: { margin: 0, fontSize: '24px', letterSpacing: '-.02em' } }, L.t),
-    L.b.split('\n\n').map((p) => h('p', { style: { margin: 0 } }, p)),
-    src ? h('p', { class: 'small dim', style: { margin: 0 } }, 'Source: ', h('a', { href: src[1], target: '_blank', rel: 'noopener' }, src[0])) : null,
-    onPractice ? h('button', { class: 'btn primary block', onclick: onPractice }, L.e ? 'Practice it' : L.th ? 'Practice: ' + themeName(L.th) : 'Practice with puzzles') : null);
+// ---------- lessons taught on the board ----------
+export const ALL_LESSONS = [...TACTICS, ...ENDINGS];
+export const lessonById = (id) => ALL_LESSONS.find((l) => l.id === id);
+// Which skill each lesson trains (used to pick the lesson that fits today's focus).
+const BY = { t1: 'free', t2: 'threat', t3: 'free', t4: 'hang', t5: 'hang', t6: 'fork', t7: 'threat', t8: 'mate', t14: 'open', t15: 'king', t16: 'open', t17: 'threat', t48: 'calc', t49: 'calc', t50: 'calc', t51: 'calc', t52: 'calc', t54: 'hang', t55: 'threat', t56: 'calc', e1: 'conv', e2: 'conv', e3: 'conv', e12: 'conv' };
+export const lessonSkill = (l) => BY[l.id] || M.IDS.find((s) => M.SKILLS[s][3].includes(l.th)) || 'calc';
+export const markLesson = (l) => { S.lessons[l.id] = todayKey(); save(); };
+// The first unread lesson for a skill, unless it is far ahead of where you are; then the course order; then the one seen longest ago.
+export function lessonFor(skill, track = 't') {
+  const all = track === 'e' ? ENDINGS : TACTICS; const un = (l) => !S.lessons[l.id]; const read = all.filter((l) => !un(l)).length; const mine = all.filter((l) => lessonSkill(l) === skill);
+  const first = mine.find(un); if (first && all.indexOf(first) < 12 + read * 2) return first;
+  const old = mine.filter((l) => !un(l)).sort((a, b) => String(S.lessons[a.id]).localeCompare(String(S.lessons[b.id])))[0]; const due = old && Date.now() - (Date.parse(S.lessons[old.id]) || 0) > 10 * DAY;
+  return (due && old) || all.find(un) || old || all[0];
 }
-export const markLesson = (L) => { S.lessons[L.id] = todayKey(); save(); };
-// The lesson as one tappable line; the text opens in a sheet. Practice starts right away underneath.
-export function lessonChip(L) {
-  const src = SOURCES[L.src];
-  const open = () => sheet(L.t, h('div', { class: 'stack' }, L.b.split('\n\n').map((p) => h('p', { style: { margin: 0 } }, p)), src ? h('p', { class: 'small dim', style: { margin: 0 } }, 'Source: ', h('a', { href: src[1], target: '_blank', rel: 'noopener' }, src[0])) : null));
-  return h('button', { class: 'card lessonchip', onclick: open }, h('div', { class: 't' }, h('span', null, 'Lesson'), h('b', null, L.t)), h('span', { class: 'go' }, 'Read'));
+const ARR = (a = []) => a.map((x) => { const c = x.slice(-1), b = x.slice(0, -1); return b.length <= 2 ? [b, null, c] : [b.slice(0, 2), b.slice(2, 4), c]; });
+// The coach shows an idea step by step, then hands you the board.
+export function demoRun(holder, l, { onEnd, endLabel = 'Practice it' } = {}) {
+  const steps = DEMOS[l.id] || []; if (!steps.length) return onEnd?.();
+  const coach = coachBox(); const slot = h('div', { class: 'bslot' }), row = h('div', { class: 'btnrow' }); let k = 0; holder.replaceChildren(frame(coach, slot, null, row)); preload(steps.flatMap((s) => [s.s, s.y]).filter(Boolean));
+  const show = () => {
+    const s = steps[k]; let g = new Chess(s.f), done = !s.q, miss = 0; const orient = (s.q ? s : steps.slice(k).find((x) => x.q) || s).f.split(' ')[1]; const right = `${k + 1}/${steps.length}`;
+    const reveal = () => { const u = s.q[0]; board.arrows([[u.slice(0, 2), u.slice(2, 4), 'g']]); };
+    const nav = () => row.replaceChildren(h('button', { class: 'btn', disabled: !k, onclick: () => { k--; show(); } }, 'Previous'), done ? btn(k + 1 < steps.length ? 'Next' : endLabel, () => { if (++k < steps.length) show(); else { markLesson(l); onEnd?.(); } }, true) : btn('Show me', reveal));
+    const board = Board({ game: () => g, orient, canMove: (c) => !done && c === g.turn(), onMove: (mv) => {
+      const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
+      if (s.q.some((u) => u.slice(0, 4) === m.from + m.to && (!u[4] || u[4] === m.promotion))) { g = t; board.last = m; sound(m); board.arrows([]); done = true; sfx.ok(); haptic([30, 30, 50]); coach.say(s.y || L.right, { right, tone: 'good' }); nav(); }
+      else { miss++; sfx.bad(); haptic([30, 40, 30]); board.mark({ [mv.to]: 'bad' }); setTimeout(() => board.mark({}), 500); coach.say(L.again, { right, tone: 'bad' }); if (miss >= 2) setTimeout(() => !done && reveal(), 600); }
+    } });
+    board.last = s.l ? { from: s.l.slice(0, 2), to: s.l.slice(2, 4) } : null; board.arrows(ARR(s.a));
+    slot.replaceChildren(board.el); coach.say(s.s, { kick: s.q ? 'Your turn' : l.t, right }); nav();
+  };
+  show();
 }
-route(/^train\/lessons$/, () => {
-  const r = (L) => row({ icon: S.lessons[L.id] ? 'check' : 'book', tone: S.lessons[L.id] ? 'g' : '', title: L.t, sub: L.th ? themeName(L.th) : 'Thinking habit', href: '#/train/lesson/' + L.id });
-  return page({ title: 'Lessons', sub: 'One idea each, in the order the coaching guides teach them. The daily session takes the next one.', back: 'train' },
-    sec('Tactics and habits'), group(...TACTICS.map(r)), sec('Endgames'), group(...ENDINGS.map(r)),
-    sec('Stop blundering'), group(...BLUNDER_CHECK.map(([t, b]) => h('div', { class: 'rowi' }, h('div', { class: 't' }, h('b', null, t), h('span', { style: { whiteSpace: 'normal' } }, b))))));
-});
+const textSheet = (l) => { const src = SOURCES[l.src]; sheet(l.t, h('div', { class: 'stack' }, l.b.split('\n\n').map((p) => h('p', { style: { margin: 0 } }, p)), src ? h('p', { class: 'small dim', style: { margin: 0 } }, 'Source: ', h('a', { href: src[1], target: '_blank', rel: 'noopener' }, src[0])) : null)); };
 route(/^train\/lesson\/(\w+)$/, (id) => {
-  const L = [...TACTICS, ...ENDINGS].find((x) => x.id === id); if (!L) return page({ title: 'Not found', back: 'train/lessons' });
-  const holder = h('div');
-  markLesson(L);
-  if (L.e) { const E = ENDGAMES.find((x) => x.id === L.e); if (E) holder.append(endgameTrainer(E, { title: false })); }
-  else puzzleRun(holder, { plan: () => ({ theme: L.th || null }), tag: L.th ? themeName(L.th) : null });
-  return page({ title: L.t, back: 'train/lessons', large: false }, h('div', { class: 'stack' }, lessonChip(L), holder));
+  const l = lessonById(id); if (!l) return page({ title: 'Not found', back: 'train/lessons' });
+  const holder = h('div'); const E = l.e && ENDGAMES.find((x) => x.id === l.e);
+  demoRun(holder, l, { endLabel: E || l.th ? 'Practice it' : 'Done', onEnd: () => { if (E) holder.replaceChildren(endgameTrainer(E)); else if (l.th) puzzleRun(holder, { plan: () => ({ theme: l.th, label: l.th }), intro: L.practice }); else go('train/lessons'); } });
+  return page({ title: l.t, back: 'train/lessons', large: false, right: h('button', { class: 'iconbtn', 'aria-label': 'Read the full lesson', onclick: () => textSheet(l) }, icon('book')) }, holder);
 });
+// Plain list row: title, optional state on the right. No decorative icons.
+export const line = ({ title, sub, state, href, onclick, lead = null, cls = '' }) => h(href ? 'a' : onclick ? 'button' : 'div', { class: 'ln ' + cls, href, onclick }, lead, h('span', { class: 'lt' }, h('b', null, title), sub ? h('small', null, sub) : null), state != null ? h('span', { class: 'ls' }, state) : null, href || onclick ? icon('chev', 'chev') : null);
+export const list = (...rows) => h('div', { class: 'group' }, ...rows);
+export const tick = () => h('i', { class: 'tick', 'aria-label': 'Done' }, icon('check'));
+route(/^train\/lessons$/, () => { const r = (l) => line({ title: l.t, state: S.lessons[l.id] ? tick() : null, href: '#/train/lesson/' + l.id }); return page({ title: 'Lessons', back: 'train' }, sec('Tactics and habits'), list(...TACTICS.map(r)), sec('Endgames'), list(...ENDINGS.map(r))); });
+
+// ---------- board vision ----------
+const pieces = (g, c) => g.board().flat().filter((p) => p && p.color === c && !'pk'.includes(p.type));
+const inDanger = (g, me) => { const foe = me === 'w' ? 'b' : 'w'; return pieces(g, me).filter((p) => { const at = g.attackers(p.square, foe); return at.length && (!g.attackers(p.square, me).length || at.some((s) => (VAL[g.get(s).type] || 9) < VAL[p.type])); }); };
+// Rounds: loose = tap undefended enemy pieces; hit = tap your piece in danger; safe = is this move safe?
+export function visionRun(holder, { rounds = ['hit', 'loose', 'safe', 'safe'], onEach, onEnd } = {}) {
+  const coach = coachBox(); const slot = h('div', { class: 'bslot' }), row = h('div', { class: 'btnrow' }); let i = 0; holder.replaceChildren(frame(coach, slot, null, row));
+  const G = C().G; const pool = puzzles().filter((p) => Math.abs(p.r - G) < 450 && !p.th.includes('endgame')); const used = new Set();
+  const draw = (test) => { for (let k = 0; k < 400; k++) { const P = pool[Math.floor(Math.random() * pool.length)]; if (!P || used.has(P.id)) continue; const r = test(P); if (r) { used.add(P.id); return { P, ...r }; } } return null; };
+  const next = async () => {
+    if (i >= rounds.length) return onEnd?.(); const kind = rounds[i++]; const right = `${i}/${rounds.length}`; row.replaceChildren(btn('Skip', next));
+    const finish = (sk, b, ok, guess) => { M.update(C(), sk, b, ok, { w: .5, guess }); S.pz.r = Math.round(C().G); save(); onEach?.({ ok }); row.replaceChildren(btn(i >= rounds.length ? 'Continue' : 'Next', next, true)); };
+    if (kind === 'safe') {
+      // The position before a real mistake: half the time that mistake is offered, half the time the engine's own move.
+      const d = draw((P) => ({ g: new Chess(P.fen) })); if (!d) return next(); const { P, g } = d; const bad = Math.random() < .5; let u = P.pre; const reply = bad ? P.sol[0] : null; const at = i;
+      if (!bad) { const a = await analyse(P.fen, 11); if (!holder.isConnected || at !== i) return; u = a.best; if (!u || u === P.pre) { i--; return next(); } }
+      const me = g.turn(); const board = Board({ game: () => g, orient: me, canMove: () => false, onMove: () => { } }); board.arrows([[u.slice(0, 2), u.slice(2, 4), 'g']]); slot.replaceChildren(board.el); coach.say(L.safeQ, { kick: 'Safe or not', right });
+      const ans = (saidSafe) => { const ok = saidSafe === !bad; ok ? sfx.ok() : sfx.bad(); haptic(ok ? 20 : [30, 40, 30]); const m = uciMove(g, u); board.last = m; board.arrows(reply ? [[reply.slice(0, 2), reply.slice(2, 4), 'r']] : []); coach.say(bad ? L.safeNo : L.safeYes, { tone: ok ? 'good' : 'bad', kick: ok ? 'Right' : 'Wrong', right }); finish(reply && g.get(reply.slice(2, 4)) && reply.slice(2, 4) !== m.to ? 'threat' : 'hang', P.r - 100, ok, .5); };
+      row.replaceChildren(btn('Not safe', () => ans(false)), btn('Safe', () => ans(true))); return;
+    }
+    const loose = kind === 'loose';
+    const d = draw((P) => { const g = new Chess(P.fen); if (loose) { try { uciMove(g, P.pre); } catch { return null; } } if (g.inCheck()) return null; const me = g.turn(), foe = me === 'w' ? 'b' : 'w'; const t = loose ? pieces(g, foe).filter((p) => !g.attackers(p.square, foe).length) : inDanger(g, me); return (loose ? t.length >= 1 && t.length <= 4 : t.length === 1) && pieces(g, 'w').length + pieces(g, 'b').length >= 6 ? { g, t: t.map((p) => p.square), me } : null; });
+    if (!d) return next(); const { g, t, me, P } = d; const left = new Set(t); const found = {}; let miss = 0; const sk = loose ? 'free' : 'threat';
+    const board = Board({ game: () => g, orient: me, canMove: () => false, onMove: () => { }, onTap: (s) => {
+      const p = g.get(s); if (!p || !left.size || (p.color === me) === loose) return;
+      if (left.has(s)) { left.delete(s); found[s] = 'hint'; sfx.ok(); haptic(15); board.mark(found); if (loose) coach.set(null, `${t.length - left.size}/${t.length}`); if (!left.size) { if (!loose) board.arrows(g.attackers(s, me === 'w' ? 'b' : 'w').slice(0, 2).map((a) => [a, s, 'r'])); coach.say(loose ? L.looseDone : L.hitDone, { tone: 'good' }); finish(sk, P.r - 250, !miss, 0); } }
+      else if (!found[s] && !'pk'.includes(p.type)) { miss++; sfx.bad(); haptic([30, 40, 30]); board.mark({ ...found, [s]: 'bad' }); setTimeout(() => board.mark(found), 500); coach.say(loose ? L.looseNo : L.hitNo, { tone: 'bad' }); }
+    } });
+    slot.replaceChildren(board.el); coach.say(loose ? L.loose : L.hit, { kick: loose ? 'Loose pieces' : 'In danger', right: loose ? `0/${t.length}` : right });
+    row.replaceChildren(btn('Show me', () => { if (!left.size) return; const n = {}; for (const s of t) n[s] = 'hint'; left.clear(); board.mark(n); finish(sk, P.r - 250, false, 0); }));
+  };
+  next();
+}
+route(/^train\/vision$/, () => { const holder = h('div'); const kinds = ['hit', 'loose', 'safe']; const start = () => visionRun(holder, { rounds: Array.from({ length: 9 }, (_, k) => kinds[k % 3]), onEnd: start }); start(); return page({ title: 'Board vision', back: 'train', large: false, right: voiceBtn() }, holder); });
 
 // ---------- openings ----------
 // A line counts as known after drilling it cleanly on 3 different days.
-const opLog = () => (S.chess.opLog ||= {});
+const opLog = () => (S.chess.opLog ||= {}); const learnedLog = () => (S.chess.learned ||= {}); const playLog = () => (S.chess.playLog ||= {});
 export const opState = (id) => { const l = opLog()[id] || []; return { n: l.length, last: l.at(-1) || null, known: l.length >= 3 }; };
+export const playState = (id) => ({ n: (playLog()[id] || []).length });
+export const dueOpenings = () => { const t = todayKey(); return OPENING_ORDER.filter((id) => { const s = opState(id); if (!s.n || s.last === t) return false; return (Date.parse(t) - Date.parse(s.last)) / DAY >= [1, 2, 4, 8, 16, 30][Math.min(5, s.n - 1)]; }); };
+// Which opening today: the one that costs you points in your own games, then a line you are half way through, then a due one, then a new one.
 export function nextOpening() {
-  const learning = OPENING_ORDER.find((id) => { const s = opState(id); return s.n > 0 && !s.known && s.last !== todayKey(); });
-  if (learning) return { id: learning, mode: 'drill' };
-  const fresh = OPENING_ORDER.find((id) => opState(id).n === 0);
-  if (fresh) return { id: fresh, mode: 'learn' };
-  const due = [...OPENING_ORDER].sort((a, b) => (opState(a).last || '').localeCompare(opState(b).last || ''))[0];
-  return { id: due, mode: 'drill' };
+  const t = todayKey(); const need = M.openingNeed(C()).find((x) => { const s = opState(x.id); return s.last !== t && (!s.known || dueOpenings().includes(x.id)); });
+  if (need) return { id: need.id, mode: opState(need.id).n ? 'drill' : 'learn', games: need.n };
+  const half = OPENING_ORDER.find((id) => { const s = opState(id); return s.n > 0 && !s.known && s.last !== t; }); if (half) return { id: half, mode: 'drill' };
+  const due = dueOpenings()[0]; if (due) return { id: due, mode: 'drill' };
+  const fresh = OPENING_ORDER.find((id) => opState(id).n === 0); if (fresh) return { id: fresh, mode: 'learn' };
+  return { id: [...OPENING_ORDER].sort((a, b) => (opState(a).last || '').localeCompare(opState(b).last || ''))[0], mode: 'drill' };
 }
-export function dueOpenings() { const t = todayKey(); return OPENING_ORDER.filter((id) => { const s = opState(id); if (!s.n || s.last === t) return false; const days = (Date.parse(t) - Date.parse(s.last)) / DAY; return days >= [1, 2, 4, 8, 16, 30][Math.min(5, s.n - 1)]; }); }
-// ---------- opening path: Learn, Drill, Play it out, Use it ----------
-const learnedLog = () => (S.chess.learned ||= {});
-const OP_STEPS = [['learn', 'Learn'], ['drill', 'Drill'], ['play', 'Play'], ['use', 'Use it']];
-const OP_WHAT = {
-  learn: 'Step through the line. Arrows show what each move aims at.',
-  drill: 'Play your side from memory. Three clean runs on different days and you know it.',
-  play: `Keep playing from the end of the line against Stockfish, with the plan on screen.`,
-  use: 'What to do with this opening in a real game.',
-};
-const stepDone = (o, k) => {
-  const s = opState(o.id);
-  if (k === 'learn') return !!(learnedLog()[o.id] || s.n);
-  if (k === 'drill') return s.known;
-  if (k === 'play') return playState(o.id).n > 0;
-  return false;
-};
-const stepSub = (o, k) => { const s = opState(o.id); if (k === 'drill' && !s.known && s.n) return s.n + ' of 3'; return stepDone(o, k) ? 'Done' : ''; };
-function pathBar(o, cur, pick) {
-  const el = h('div', { class: 'path', role: 'tablist' }, OP_STEPS.map(([k, l], n) => h('button', { role: 'tab', 'aria-selected': String(k === cur), class: (k === cur ? 'on ' : '') + (stepDone(o, k) ? 'done' : ''), onclick: () => pick(k) },
-    h('span', { class: 'num' }, stepDone(o, k) ? icon('check') : String(n + 1)), h('b', null, l), h('small', null, stepSub(o, k) || ' '))));
-  return el;
-}
-const legend = () => h('div', { class: 'legend' }, h('span', null, h('i', { class: 'g' }), 'yours aims at'), h('span', null, h('i', { class: 'r' }), 'theirs aims at'));
-const bar = (frac) => h('div', { class: 'thinbar' }, h('i', { style: { width: Math.round(frac * 100) + '%' } }));
+const OP_STEPS = [['learn', 'Learn'], ['drill', 'Drill'], ['play', 'Play'], ['use', 'Plan']];
+const stepDone = (o, k) => { const s = opState(o.id); return k === 'learn' ? !!(learnedLog()[o.id] || s.n) : k === 'drill' ? s.known : k === 'play' ? playState(o.id).n > 0 : false; };
+const pathBar = (o, cur, pick) => h('div', { class: 'path', role: 'tablist' }, OP_STEPS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === cur), class: (k === cur ? 'on ' : '') + (stepDone(o, k) ? 'done' : ''), onclick: () => pick(k) }, stepDone(o, k) ? icon('check') : null, l)));
 
-// Moves and squares named in a plan line, as arrows from a position. "...Ng4" is their move; "on g4" is a square to watch.
+// Moves and squares named in a plan line, as arrows from a position. "...Ng4" is a Black move; "on g4" is a square to watch.
 const TOK = /(\.\.\.)?\b(O-O(?:-O)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|[a-h][1-8])(?![a-z0-9])/g;
 export function planArrows(fen, text, me) {
   let t; try { t = new Chess(fen); } catch { return []; }
@@ -231,226 +202,149 @@ export function planArrows(fen, text, me) {
   }
   return out.filter((x, i) => out.findIndex((y) => y[0] === x[0] && y[1] === x[1]) === i);
 }
-// Plan buttons 1, 2, 3: each draws its moves on `board` from the position `fen()` and passes its sentence to `onSay`.
+// Plan buttons 1, 2, 3: each draws its moves on the board and the coach says it.
 function planRow(o, board, fen, onSay) {
-  let on = -1; const items = PLANS[o.id] || [o.idea];
-  const el = h('div', { class: 'planrow' });
-  const draw = () => el.replaceChildren(h('span', { class: 'lbl' }, 'Plan'), ...items.map((p, k) => h('button', { class: on === k ? 'on' : '', 'aria-label': 'Plan ' + (k + 1), 'aria-pressed': String(on === k), onclick: () => { on = on === k ? -1 : k; show(); draw(); } }, String(k + 1))));
+  let on = -1; const items = PLANS[o.id] || [o.idea]; const el = h('div', { class: 'scan plan', role: 'group', 'aria-label': 'The plan' });
+  const draw = () => el.replaceChildren(...items.map((p, k) => h('button', { class: on === k ? 'on' : '', 'aria-pressed': String(on === k), onclick: () => { on = on === k ? -1 : k; show(); draw(); } }, 'Plan ' + (k + 1))));
   const show = () => { board.arrows(on >= 0 ? planArrows(fen(), items[on], o.side) : []); onSay(on >= 0 ? items[on] : null, on); };
-  draw();
-  return { el, pick(k) { on = k; show(); draw(); }, clear() { on = -1; draw(); } };
+  draw(); return { el, pick(k) { on = k; show(); draw(); }, clear() { on = -1; draw(); } };
 }
-
-export function openingTrainer(o, { mode: startMode = 'learn', onDrilled, title = true } = {}) {
-  let mode = startMode, i = 0, fails = 0, clean = true;
-  const N = o.moves.length; const mineAt = (k) => (k % 2 === 0) === (o.side === 'w');
-  const g = new Chess();
-  const note = h('div', { class: 'card stepcard' });
-  const ctr = h('div');
-  const board = Board({ game: () => g, orient: o.side, canMove: (col) => mode === 'drill' && col === o.side && i < N, onMove: (mv) => drillMove(mv) });
-  const setTo = (k) => { g.reset(); for (let j = 0; j < k; j++) g.move(o.moves[j]); i = k; const m = g.history({ verbose: true }).at(-1); board.last = m; board.mark({}); board.arrows(m ? moveArrows(g, m, mineAt(k - 1)) : []); showNote(); };
-  const showNote = () => {
-    const k = i - 1; const mine = k >= 0 && mineAt(k);
-    const text = i === 0 ? o.idea : (o.notes[k] || (mine ? 'Your move in the line.' : 'Their usual reply.'));
-    const tag = i === 0 ? h('span', { class: 'pill' }, 'The idea') : h('span', { class: 'pill' + (mine ? ' g' : '') }, (mine ? 'Your move ' : 'Their move ') + moveLabel(i, o.moves[k]));
-    note.replaceChildren(h('div', { class: 'stepline' }, tag, h('span', { class: 'small dim' }, i ? `${i} of ${N}` : `${N} moves`)), bar(i / N), h('p', { class: 'say' }, text));
-  };
-  const endOfLine = () => {
-    learnedLog()[o.id] ||= todayKey(); save(); board.arrows([]);
-    const yours = o.moves.map((s, k) => [s, k]).filter(([, k]) => mineAt(k));
-    note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill g' }, 'Line complete'), h('span', { class: 'small dim' }, `${N} of ${N}`)), bar(1),
-      h('p', { class: 'say' }, 'Your moves:'), h('div', { class: 'mvchips' }, yours.map(([s, k]) => h('span', null, moveLabel(k + 1, s)))));
-    ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { setTo(0); learnButtons(); } }, 'Watch again'), h('button', { class: 'btn primary', onclick: () => show('drill') }, 'Next: Drill')));
-  };
-  const learnButtons = () => { ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', disabled: false, onclick: () => setTo(Math.max(0, i - 1)) }, 'Back'), h('button', { class: 'btn primary', onclick: () => { if (i < N) setTo(i + 1); else endOfLine(); } }, 'Next'))); };
-  const yourTurn = () => ctr.replaceChildren(h('p', { class: 'small muted center', style: { margin: 0 } }, 'Play your side from memory.'));
-  const drillStart = () => { mode = 'drill'; setTo(0); fails = 0; clean = true; yourTurn(); if (o.side === 'b') setTimeout(() => { if (mode === 'drill' && i === 0) setTo(1); }, 400); };
+// `only`: no step bar, just this one step (inside a daily session); onNext fires when it is finished.
+export function openingTrainer(o, { mode: start = 'learn', only = false, onNext } = {}) {
+  let mode = start, i = 0, fails = 0, clean = true; const N = o.moves.length; const mineAt = (k) => (k % 2 === 0) === (o.side === 'w'); const g = new Chess();
+  const coach = coachBox(); const row = h('div', { class: 'btnrow' }); const wrap = h('div', { class: 'opwrap' }); const bar = h('div');
+  const board = Board({ game: () => g, orient: o.side, canMove: (c) => mode === 'drill' && c === o.side && i < N, onMove: (mv) => drillMove(mv) });
+  const body = frame(coach, h('div', { class: 'bslot' }, board.el), null, row); preload([IDEAS[o.id], ...Object.values(o.notes)].filter(Boolean));
+  const setTo = (k, quiet) => { g.reset(); for (let j = 0; j < k; j++) g.move(o.moves[j]); i = k; const m = g.history({ verbose: true }).at(-1); board.last = m; board.mark({}); board.arrows(m && mode === 'learn' ? moveArrows(g, m, mineAt(k - 1)) : []); tell(quiet); };
+  const tell = (quiet) => { const k = i - 1; const mine = k >= 0 && mineAt(k); const right = `${i}/${N}`;
+    if (!i) return coach.say(mode === 'drill' ? L.drill : IDEAS[o.id] || o.idea, { kick: o.name, right });
+    const note = o.notes[k]; coach.say(note || (mine ? 'Your move.' : 'Their reply.'), { kick: (mine ? 'You: ' : 'They: ') + moveLabel(i, o.moves[k]), right, quiet: quiet || !note }); };
+  const learnBtns = () => row.replaceChildren(h('button', { class: 'btn', disabled: !i, onclick: () => { setTo(i - 1); learnBtns(); } }, 'Previous'), btn('Next', () => { if (i < N) { setTo(i + 1); sound(board.last); learnBtns(); } else endLearn(); }, true));
+  const endLearn = () => { learnedLog()[o.id] ||= todayKey(); save(); board.arrows([]); coach.say(L.lineDone, { kick: o.name, right: `${N}/${N}`, tone: 'good' }); row.replaceChildren(btn('Again', () => { setTo(0); learnBtns(); }), btn('Drill it', () => show('drill'), true)); };
+  const help = () => { let f; try { f = new Chess(g.fen()).move(o.moves[i]).from; } catch { return; } board.mark({ [f]: 'hint' }); coach.say(L.drillHelp); };
+  const drillStart = () => { mode = 'drill'; fails = 0; clean = true; setTo(0); row.replaceChildren(btn('Hint', () => { if (i >= N) return; clean = false; help(); })); if (o.side === 'b') setTimeout(() => { if (mode === 'drill' && i === 0) setTo(1, true); }, 500); };
   function drillMove(mv) {
     const exp = o.moves[i]; const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
-    if (m.san !== exp) { fails++; clean = false; haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); const at = i; setTimeout(() => { if (i !== at || mode !== 'drill') return; let from = null; try { from = new Chess(g.fen()).move(exp).from; } catch { } board.mark(fails >= 2 && from ? { [from]: 'hint' } : {}); }, 500);
-      note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill bad' }, 'Not this one'), h('span', { class: 'small dim' }, `${i} of ${N}`)), bar(i / N), h('p', { class: 'say' }, fails >= 2 ? 'The lit piece moves.' : 'Try again.')); return; }
-    fails = 0; setTo(i + 1); sound(m);
-    if (i >= N) return finish();
-    const at = i; setTimeout(() => { if (i !== at || mode !== 'drill') return; setTo(i + 1); if (i >= N) finish(); }, 600);
+    if (m.san !== exp) { fails++; clean = false; haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); const at = i; coach.say(L.drillNo, { tone: 'bad' }); setTimeout(() => { if (i !== at || mode !== 'drill') return; board.mark({}); if (fails >= 2) help(); }, 700); return; }
+    fails = 0; setTo(i + 1, true); sound(m); if (i >= N) return finish(); const at = i; setTimeout(() => { if (i !== at || mode !== 'drill') return; setTo(i + 1, true); sound(board.last); if (i >= N) finish(); }, 600);
   }
-  const finish = () => {
-    const log = opLog(); const t = todayKey(); log[o.id] ||= []; if (clean && log[o.id].at(-1) !== t) log[o.id].push(t); learnedLog()[o.id] ||= t; save(); haptic([40, 40, 40]); sfx.win();
-    const s = opState(o.id);
-    note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (clean ? ' g' : '') }, clean ? 'Clean run' : 'Done, with help'), h('span', { class: 'small dim' }, `${N} of ${N}`)), bar(1),
-      h('div', { class: 'runs', style: { marginTop: 10 } }, [0, 1, 2].map((k) => h('i', { class: k < s.n ? 'on' : '' })), h('span', { class: 'small muted' }, s.known ? 'Known' : `${s.n} of 3 days`)));
-    ctr.replaceChildren(h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: drillStart }, 'Drill again'), h('button', { class: 'btn primary', onclick: () => show('play') }, 'Next: Play it')));
-    onDrilled?.(clean);
-  };
-  const learnBox = h('div', { class: 'stack', style: { gap: 10 } }, note, ctr, board.el);
-  const wrap = h('div', { class: 'stack', style: { gap: 10 } });
-  const pathHold = h('div');
+  const runs = (n) => h('span', { class: 'runs' }, [0, 1, 2].map((k) => h('i', { class: k < n ? 'on' : '' })));
+  const finish = () => { const log = opLog(), t = todayKey(); log[o.id] ||= []; if (clean && log[o.id].at(-1) !== t) log[o.id].push(t); learnedLog()[o.id] ||= t; M.update(C(), 'open', 1000, clean, { w: .5 }); save(); haptic([40, 40, 40]); sfx.win(); const s = opState(o.id);
+    coach.say(!clean ? L.drillDone : s.known ? L.drillKnown : L.drillClean, { kick: clean ? 'Clean run' : 'With help', right: runs(s.n), tone: clean ? 'good' : '' });
+    row.replaceChildren(btn('Again', drillStart), btn(only ? 'Continue' : 'Play it', () => (only ? onNext?.() : show('play')), true)); if (!only) bar.replaceChildren(pathBar(o, mode, show)); };
   function show(v) {
-    mode = v; pathHold.replaceChildren(pathBar(o, v, show));
-    if (v === 'play') { wrap.replaceChildren(playOut(o, { title: false, onNext: () => show('use') })); return; }
-    if (v === 'use') { wrap.replaceChildren(useIt(o, () => show('play'))); return; }
-    wrap.replaceChildren(learnBox); if (v === 'learn') { setTo(0); learnButtons(); } else drillStart();
+    mode = v; hush(); if (!only) bar.replaceChildren(pathBar(o, v, show));
+    if (v === 'play') return wrap.replaceChildren(playOut(o, { onNext: () => show('use'), nextLabel: 'The plan' }));
+    if (v === 'use') return wrap.replaceChildren(useIt(o, () => show('play')));
+    wrap.replaceChildren(body); if (v === 'learn') { setTo(0); learnBtns(); } else drillStart();
   }
-  show(mode);
-  return h('div', { class: 'stack', style: { gap: 10 } }, title ? h('b', { style: { fontSize: '20px' } }, o.name) : null, pathHold, wrap);
+  show(mode); return h('div', { class: 'opbox' }, only ? null : bar, wrap);
 }
-
-// Step 4: the end position with the plan drawn on it.
 function useIt(o, onPlay) {
-  const g = new Chess(); for (const m of o.moves) g.move(m);
-  const board = Board({ game: () => g, orient: o.side, canMove: () => false, onMove: () => { } });
-  board.last = g.history({ verbose: true }).at(-1);
-  const note = h('div', { class: 'card stepcard' });
-  const say = (t, k) => note.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill g' }, t ? 'Plan ' + (k + 1) : 'In a game'), h('span', { class: 'small dim' }, 'When they leave the line')), h('p', { class: 'say' }, t || 'Play the line. When they leave it, see what their move attacks, then follow the plan.'));
-  const pl = planRow(o, board, () => g.fen(), say); pl.pick(0);
-  return h('div', { class: 'stack', style: { gap: 8 } }, note, pl.el, board.el, h('button', { class: 'btn primary block', onclick: onPlay }, 'Practice: play it out'));
+  const g = new Chess(); for (const m of o.moves) g.move(m); const coach = coachBox();
+  const board = Board({ game: () => g, orient: o.side, canMove: () => false, onMove: () => { } }); board.last = g.history({ verbose: true }).at(-1);
+  const pl = planRow(o, board, () => g.fen(), (t, k) => coach.say(t || L.use, { kick: t ? 'Plan ' + (k + 1) : 'In a game' })); pl.pick(0);
+  return frame(coach, h('div', { class: 'bslot' }, board.el), pl.el, btnrow(btn('Play it out', onPlay, true)));
 }
 
-// ---------- play it out ----------
-// Continue from the end of an opening line against Stockfish at about your strength, with the plan on screen.
-// After each of your moves Stockfish checks it; if it drops 1.5 pawns or more you see the better move and can take it back.
-const playLog = () => (S.chess.playLog ||= {});
-export const playState = (id) => { const l = playLog()[id] || []; return { n: l.length, last: l.at(-1) || null }; };
-const myRating = () => S.ccom?.rapid ?? S.ccom?.hist?.at(-1)?.r ?? S.pz?.r ?? 800;
-export const playLevel = () => { const r = myRating(); return r < 700 ? 2 : r < 950 ? 3 : r < 1250 ? 4 : r < 1550 ? 5 : 6; };
-const pawns = (cp) => Math.abs(cp) >= 9000 ? (cp > 0 ? 'mate coming for you' : 'mate coming against you') : (cp >= 0 ? '+' : '') + (cp / 100).toFixed(1);
-const verdict = (cp) => cp >= 9000 ? 'You have a forced mate.' : cp <= -9000 ? 'You are getting mated.' : cp >= 150 ? 'You are clearly better.' : cp >= 50 ? 'You are a little better.' : cp > -50 ? 'About equal.' : cp > -150 ? 'You are a little worse.' : 'You are clearly worse.';
+// ---------- playing against the computer, with the coach watching ----------
+// Used three ways: from the end of an opening (o.moves), from any position (o.fen), and as a full game (moves = Infinity).
+const myRating = () => S.ccom?.rapid ?? S.ccom?.hist?.at(-1)?.r ?? Math.round((S.pz?.r ?? 1000) - 250);
+export const playLevel = () => { const r = myRating() + (S.coach?.play || 0); return r < 550 ? 1 : r < 750 ? 2 : r < 950 ? 3 : r < 1250 ? 4 : r < 1550 ? 5 : 6; };
 export const PLAY_MOVES = 12;
-export function playOut(o, { onDone, onNext, title = true } = {}) {
-  const me = o.side; const lv = playLevel();
-  let g, over, thinking, board, mine, mistakes, takebacks, before, hist, hintT, scanB, pl;
-  const holder = h('div'); const scanHold = h('div'); const planHold = h('div');
-  const status = h('div', { class: 'card', role: 'status', 'aria-live': 'polite' });
-  const btns = h('div', { class: 'btnrow' });
-  const say = (head, body, color, extra) => status.replaceChildren(h('b', color ? { style: { color } } : null, head), body ? h('div', { class: 'muted', style: { marginTop: 4 } }, body) : null, extra || null);
-  const turnText = () => say(`Your move ${mine + 1} of ${PLAY_MOVES}`, board.arrowList.some((a) => a[2] === 'r') ? 'Red: what their move aims at.' : 'Tap Plan 1, 2 or 3 to see the idea.');
-  const evalMine = async () => { const a = await analyse(g.fen(), 10); return { best: a.best, score: g.turn() === me ? a.score : -a.score }; };
-  const finish = async (why) => {
-    over = true; thinking = true; say(why, 'Checking the final position...');
-    let sc = 0; try { sc = g.isCheckmate() ? (g.turn() === me ? -10000 : 10000) : g.isDraw() ? 0 : (await evalMine()).score; } catch { }
-    if (!holder.isConnected) return;
-    thinking = false; const log = playLog(); log[o.id] ||= []; log[o.id].push(todayKey()); save(); sc > -50 ? sfx.win() : sfx.ok();
-    say(why, `${verdict(sc)} Evaluation ${pawns(sc)} for you. ${mistakes ? `${mistakes} mistake${mistakes > 1 ? 's' : ''} flagged${takebacks ? `, ${takebacks} taken back` : ''}.` : 'No big mistakes.'}`, sc > -50 ? 'var(--good)' : null);
-    btns.replaceChildren(h('button', { class: 'btn', onclick: reset }, 'Play it again'), onNext ? h('button', { class: 'btn primary', onclick: onNext }, 'Next: use it in a game') : null);
-    onDone?.({ score: sc, mistakes });
+export function playOut(o, { onDone, onNext, nextLabel = 'Continue', moves = PLAY_MOVES, intro, quit = null } = {}) {
+  const lv = playLevel(); const start = () => { if (o.fen) return new Chess(o.fen); const g = new Chess(); for (const m of o.moves || []) g.move(m); return g; };
+  const me = o.side || start().turn(); const full = moves === Infinity; let g, over, busy, board, mine, mistakes, before, hintT, scanB, pl;
+  const coach = coachBox(); const slot = h('div', { class: 'bslot' }), tools = h('div', { class: 'tools' }), row = h('div', { class: 'btnrow' }); const holder = frame(coach, slot, tools, row);
+  const count = () => (full ? `Move ${mine + 1}` : `${Math.min(mine + 1, moves)}/${moves}`);
+  const say = (t, x = {}) => coach.say(t, { kick: `Level ${LEVELS[lv].elo.replace('~', '')}`, right: count(), ...x });
+  const evalMine = async () => { const a = await analyse(g.fen(), 10); return { best: a.best, pv: a.pv, raw: a, score: g.turn() === me ? a.score : -a.score }; };
+  const alive = (game) => holder.isConnected && g === game && !over;
+  const lastMove = () => g.history({ verbose: true }).at(-1) || null;
+  const finish = async () => {
+    over = true; busy = true; let sc = 0; const mate = g.isCheckmate(), draw = !mate && g.isGameOver();
+    try { sc = mate ? (g.turn() === me ? -10000 : 10000) : draw ? 0 : (await evalMine()).score; } catch { }
+    if (!holder.isConnected) return; if (o.id && o.moves) (playLog()[o.id] ||= []).push(todayKey());
+    if (full && mate) S.coach.play = Math.max(-300, Math.min(400, (S.coach.play || 0) + (sc > 0 ? 60 : -40)));
+    save(); sc > -50 ? sfx.win() : sfx.ok();
+    say(mate ? (sc > 0 ? L.playWon : L.playLost) : draw ? L.playDraw : sc > 100 ? L.playBetter : sc < -100 ? L.playWorse : L.playEven, { kick: mistakes ? `${mistakes} slip${mistakes > 1 ? 's' : ''}` : 'No slips', right: '', tone: sc > -50 ? 'good' : '' });
+    row.replaceChildren(btn('Again', reset), onNext ? btn(nextLabel, () => onNext({ score: sc, mistakes }), true) : null); onDone?.({ score: sc, mistakes });
   };
-  const ended = () => { if (g.isCheckmate()) return g.turn() === me ? 'You got mated' : 'Checkmate. You won'; if (g.isDraw() || g.isStalemate()) return 'Draw'; if (mine >= PLAY_MOVES) return `${PLAY_MOVES} moves played`; return null; };
-  const engine = async () => {
-    thinking = true; say('Stockfish is thinking...', null); const game = g;
-    let u; try { u = await engineMove(game, lv); } catch { u = null; }
-    await new Promise((r) => setTimeout(r, 250));
-    if (!holder.isConnected || g !== game || over) return;
-    let m = null; try { m = u && uciMove(g, u); } catch { }
-    if (!m) { thinking = false; return finish('Stockfish could not move'); }
-    board.last = m; sound(m); board.arrows(moveArrows(g, m, false)); hist.push(g.fen()); scanB.refresh(); pl.clear();
-    const e = ended(); if (e) { thinking = false; return finish(e); }
-    try { before = await evalMine(); } catch { before = null; }
-    if (g !== game) return; thinking = false; turnText();
+  const ended = () => g.isGameOver() || mine >= moves;
+  const engine = async (slow) => {
+    busy = true; const game = g; let u; try { u = await engineMove(game, lv); } catch { u = null; } await new Promise((r) => setTimeout(r, slow ? 900 : 250)); if (!alive(game)) return;
+    let m = null; try { m = u && uciMove(g, u); } catch { } if (!m) return finish();
+    board.last = m; sound(m); board.arrows(moveArrows(g, m, false).filter((a) => g.get(a[1])?.color === me)); scanB.refresh(); pl?.clear();
+    if (ended()) return finish(); try { before = await evalMine(); } catch { before = null; } if (!alive(game)) return; busy = false; coach.set(null, count());
   };
   async function onMove(mv) {
-    if (over || thinking) return board.draw();
-    let m; try { m = g.move(mv); } catch { return board.draw(); }
-    clearTimeout(hintT); board.mark({}); board.last = m; sound(m); board.arrows([]); mine++; hist.push(g.fen()); scanB.refresh(); pl.clear();
-    const e = ended(); if (e) return finish(e);
-    thinking = true; say('Checking your move...', null); const game = g;
-    let after = null; try { after = await evalMine(); } catch { }
-    if (!holder.isConnected || g !== game) return;
-    const drop = before && after ? before.score - after.score : 0;
-    if (before && after && drop >= 150 && before.score > -600 && before.score < 9000) {
-      mistakes++; sfx.bad(); haptic([30, 40, 30]); thinking = false;
-      const b = before.best; if (b) board.arrows([[b.slice(0, 2), b.slice(2, 4), 'g']]);
-      const prev = hist.at(-2); const better = sanOf(prev, before.best);
-      say('That costs ' + (drop >= 9000 ? 'the game' : 'about ' + (drop / 100).toFixed(1) + ' pawns'), `Better: ${better} (green arrow).`, 'var(--bad)');
-      btns.replaceChildren(h('button', { class: 'btn primary', onclick: () => { hist.pop(); g.undo(); mine--; takebacks++; board.last = g.history({ verbose: true }).at(-1); board.mark({}); board.arrows([]); scanB.refresh(); turnText(); setButtons(); } }, 'Take it back'),
-        h('button', { class: 'btn', onclick: () => { board.arrows([]); setButtons(); engine(); } }, 'Play on'));
-      return;
+    if (over || busy) return board.draw(); const fen0 = g.fen(); let m; try { m = g.move(mv); } catch { return board.draw(); }
+    clearTimeout(hintT); board.mark({}); board.last = m; sound(m); board.arrows([]); mine++; scanB.refresh(); pl?.clear(); if (ended()) return finish();
+    busy = true; const game = g; let after = null; try { after = await evalMine(); } catch { } if (!alive(game)) return;
+    const loss = before && after ? M.lossOf(before.score, after.score) : 0;
+    if (loss >= 12 && before.score > -700) {
+      mistakes++; sfx.bad(); haptic([30, 40, 30]); const b = before.best, r = after.raw.best; const why = cause({ fen: fen0, played: m.lan, a0: { score: before.score, pv: before.pv }, a1: { score: after.raw.score, pv: after.raw.pv }, prev: null });
+      if (r) board.arrows([[r.slice(0, 2), r.slice(2, 4), 'r']]); say(L.game[why.skill + ':' + why.why] || L.playOops, { kick: 'Careful', tone: 'bad' });
+      row.replaceChildren(btn('Play on', () => { board.arrows([]); buttons(); engine(); }), btn('Take it back', () => { g.undo(); mine--; busy = false; board.last = lastMove(); board.arrows(b ? [[b.slice(0, 2), b.slice(2, 4), 'g']] : []); scanB.refresh(); say(L.better); buttons(); }, true)); return;
     }
-    thinking = false; engine();
+    const top = before && m.lan === before.best && !'pk'.includes(m.piece) && Math.random() < .5; if (top) say(L.playBest, { tone: 'good' }); engine(top);
   }
-  const setButtons = () => btns.replaceChildren(
-    h('button', { class: 'btn', onclick: async () => { if (over || thinking || g.turn() !== me) return; const b = before || await evalMine(); if (!b?.best) return; clearTimeout(hintT); const bd = board; const keep = bd.arrowList; bd.arrows([[b.best.slice(0, 2), b.best.slice(2, 4), 'g']]); hintT = setTimeout(() => bd.arrows(keep), 3000); } }, 'Hint'),
-    h('button', { class: 'btn', onclick: reset }, 'Restart'));
+  const hint = () => { if (over || busy || g.turn() !== me || !before?.best) return; const b = before.best; clearTimeout(hintT); const bd = board, keep = bd.arrowList; bd.arrows([[b.slice(0, 2), b.slice(2, 4), 'g']]); hintT = setTimeout(() => bd.arrows(keep), 2500); };
+  const buttons = () => row.replaceChildren(btn('Hint', hint), quit ? btn('Resign', () => { over = true; quit(); }) : btn('Restart', reset), onNext && !full ? btn('Skip', () => { over = true; onNext({ skipped: true }); }) : null);
   function reset() {
-    g = new Chess(); for (const m of o.moves) g.move(m);
-    over = false; thinking = false; mine = 0; mistakes = 0; takebacks = 0; before = null; hist = [g.fen()];
-    board = Board({ game: () => g, orient: me, canMove: (col) => !over && !thinking && col === me, onMove });
-    const lastM = g.history({ verbose: true }).at(-1); board.last = lastM; board.arrows(lastM && lastM.color !== me ? moveArrows(g, lastM, false) : []);
-    scanB = scanBar(board, () => g); pl = planRow(o, board, () => g.fen(), (t, k) => { if (over || thinking) return; t ? say('Plan ' + (k + 1), t) : turnText(); });
-    holder.replaceChildren(board.el); scanHold.replaceChildren(scanB.el); planHold.replaceChildren(pl.el); setButtons();
-    if (g.turn() !== me) engine(); else { thinking = true; say('Getting ready...', null); evalMine().then((b) => { if (g.history().length !== o.moves.length || mine) return; before = b; thinking = false; turnText(); }).catch(() => { thinking = false; turnText(); }); }
+    g = start(); over = false; busy = false; mine = 0; mistakes = 0; before = null; const game = g;
+    board = Board({ game: () => g, orient: me, canMove: (c) => !over && !busy && c === me, onMove }); board.last = lastMove(); board.draw(); scanB = scanBar(board, () => g);
+    pl = o.id && PLANS[o.id] && o.moves ? planRow(o, board, () => g.fen(), (t, k) => { if (!over && t) say(t, { kick: 'Plan ' + (k + 1) }); }) : null;
+    slot.replaceChildren(board.el); tools.replaceChildren(pl ? pl.el : scanB.el); buttons(); say(intro || (full ? L.playStart : L.sparEven));
+    if (g.turn() !== me) engine(); else { busy = true; evalMine().then((b) => { if (g !== game || mine) return; before = b; busy = false; }).catch(() => { busy = false; }); }
   }
-  reset();
-  return h('div', { class: 'stack', style: { gap: 10 } },
-    title ? h('b', { style: { fontSize: '20px' } }, o.name + ': play it out') : null,
-    status, holder, h('div', { class: 'flex', style: { justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } }, planHold, h('span', { class: 'small', style: { color: 'var(--ink2)' } }, `vs Stockfish ${LEVELS[lv].elo}`)), scanHold, btns);
+  reset(); return holder;
 }
+route(/^play$/, () => { const holder = h('div'); const begin = (side) => { C().side = side; save(); holder.replaceChildren(playOut({ side }, { moves: Infinity, quit: () => go('train'), onNext: () => begin(side === 'w' ? 'b' : 'w'), nextLabel: 'Switch sides' })); }; begin(C().side === 'w' ? 'b' : 'w'); return page({ title: 'Play the coach', back: 'train', large: false, right: voiceBtn() }, holder); });
 
 route(/^train\/openings$/, () => {
-  const r = (o) => { const s = opState(o.id); return row({ icon: s.known ? 'check' : 'book', tone: s.known ? 'g' : o.side === 'w' ? '' : 'n', title: o.name, sub: s.known ? 'Known' : s.n ? `Learning: ${s.n} of 3 clean runs` : o.idea, detail: o.tag, href: '#/train/opening/' + o.id }); };
-  const order = OPENING_ORDER.map(openingById);
-  return page({ title: 'Openings', sub: 'Learn the moves and the reason for each one, drill them from memory, then play on from the end of the line.', back: 'train' },
-    sec('As White'), group(...order.filter((o) => o.side === 'w').map(r)), sec('As Black'), group(...order.filter((o) => o.side === 'b').map(r)),
-    sec('Principles'), group(...PRINCIPLES.map(([t, b]) => h('div', { class: 'rowi' }, h('div', { class: 't' }, h('b', null, t), h('span', { style: { whiteSpace: 'normal' } }, b))))));
+  const r = (o) => { const s = opState(o.id); return line({ title: o.name, state: s.known ? tick() : s.n ? s.n + '/3' : null, href: '#/train/opening/' + o.id }); }; const order = OPENING_ORDER.map(openingById);
+  return page({ title: 'Openings', back: 'train' }, sec('As White'), list(...order.filter((o) => o.side === 'w').map(r)), sec('As Black'), list(...order.filter((o) => o.side === 'b').map(r)));
 });
-route(/^train\/opening\/(\w+)$/, (id) => {
-  const o = openingById(id); if (!o) return page({ title: 'Not found', back: 'train/openings' });
-  return page({ title: o.name, back: 'train/openings', large: false }, openingTrainer(o, { mode: opState(id).n ? 'drill' : 'learn', title: false }));
-});
+route(/^train\/opening\/(\w+)$/, (id) => { const o = openingById(id); if (!o) return page({ title: 'Not found', back: 'train/openings' }); return page({ title: o.name, back: 'train/openings', large: false, right: voiceBtn() }, openingTrainer(o, { mode: opState(id).n ? 'drill' : 'learn' })); });
 
 // ---------- endgames ----------
 // Every position checked with the Lichess tablebase (win or draw as stated) before shipping.
 export const ENDGAMES = [
-  { id: 'kq', n: 'Queen checkmate', s: 'King and queen against king', fen: '8/8/8/4k3/8/8/8/KQ6 w - - 0 1', goal: 'mate', limit: 50 },
-  { id: 'rr', n: 'Two-rook ladder', s: 'Two rooks against king', fen: '8/8/3k4/8/8/8/8/R3K2R w - - 0 1', goal: 'mate', limit: 50 },
-  { id: 'kr', n: 'Rook checkmate', s: 'King and rook against king', fen: '8/8/8/4k3/8/8/8/R3K3 w - - 0 1', goal: 'mate', limit: 50 },
-  { id: 'sq', n: 'Rule of the square', s: 'Catch the pawn, then queen yours', fen: 'k7/8/8/8/p7/8/4K2P/8 w - - 0 1', goal: 'promote', limit: 40 },
-  { id: 'kp1', n: 'Opposition', s: 'King and pawn against king', fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1', goal: 'promote', limit: 30 },
-  { id: 'kp2', n: 'Key squares', s: 'King and pawn, king behind', fen: '8/8/4k3/8/8/4K3/4P3/8 w - - 0 1', goal: 'promote', limit: 40 },
-  { id: 'kpd', n: 'Hold the draw', s: 'You defend with Black', fen: '4k3/8/8/4P3/4K3/8/8/8 b - - 0 1', goal: 'hold', limit: 25 },
-  { id: 'qp', n: 'Queen against pawn', s: 'Stop the pawn on the 7th', fen: 'K7/8/8/8/8/8/3kp3/7Q w - - 0 1', goal: 'mate', limit: 60 },
-  { id: 'luc', n: 'Lucena position', s: 'Rook and pawn: build a bridge', fen: '3K4/3P2k1/8/8/8/8/2r5/4R3 w - - 0 1', goal: 'promoteSafe', limit: 40 },
-  { id: 'phil', n: 'Philidor position', s: 'Rook endgame: you defend', fen: '4k3/8/r7/4PK2/8/8/8/1R6 b - - 0 1', goal: 'hold', limit: 30 },
+  { id: 'kq', n: 'Queen checkmate', fen: '8/8/8/4k3/8/8/8/KQ6 w - - 0 1', goal: 'mate', limit: 50, sk: 'conv', b: 700 },
+  { id: 'rr', n: 'Two-rook ladder', fen: '8/8/3k4/8/8/8/8/R3K2R w - - 0 1', goal: 'mate', limit: 50, sk: 'conv', b: 600 },
+  { id: 'kr', n: 'Rook checkmate', fen: '8/8/8/4k3/8/8/8/R3K3 w - - 0 1', goal: 'mate', limit: 50, sk: 'conv', b: 900 },
+  { id: 'sq', n: 'Rule of the square', fen: 'k7/8/8/8/p7/8/4K2P/8 w - - 0 1', goal: 'promote', limit: 40, sk: 'pawnE', b: 900 },
+  { id: 'kp1', n: 'Opposition', fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1', goal: 'promote', limit: 30, sk: 'pawnE', b: 1000 },
+  { id: 'kp2', n: 'Key squares', fen: '8/8/4k3/8/8/4K3/4P3/8 w - - 0 1', goal: 'promote', limit: 40, sk: 'pawnE', b: 1200 },
+  { id: 'kpd', n: 'Hold the draw', fen: '4k3/8/8/4P3/4K3/8/8/8 b - - 0 1', goal: 'hold', limit: 25, sk: 'pawnE', b: 1200 },
+  { id: 'qp', n: 'Queen against pawn', fen: 'K7/8/8/8/8/8/3kp3/7Q w - - 0 1', goal: 'mate', limit: 60, sk: 'rookE', b: 1300 },
+  { id: 'luc', n: 'Lucena position', fen: '3K4/3P2k1/8/8/8/8/2r5/4R3 w - - 0 1', goal: 'promoteSafe', limit: 40, sk: 'rookE', b: 1600 },
+  { id: 'phil', n: 'Philidor position', fen: '4k3/8/r7/4PK2/8/8/8/1R6 b - - 0 1', goal: 'hold', limit: 30, sk: 'rookE', b: 1600 },
 ];
 const endLog = () => (S.ends ||= {});
-export const endState = (id) => { const l = endLog()[id] || []; return { n: l.length, last: l.at(-1) || null, reliable: new Set(l).size >= 3 }; };
-const GOALS = { mate: 'Checkmate', promote: 'Make a new queen', promoteSafe: 'Make a queen and keep it', hold: 'Do not lose: reach a draw or survive' };
-export function endgameTrainer(E, { onWin, title = true } = {}) {
-  let g, over, thinking, board, plies = 0;
-  const me = E.fen.split(' ')[1];
-  const msg = h('div', { class: 'card' });
-  const holder = h('div');
-  const tip = () => { msg.replaceChildren(h('b', null, GOALS[E.goal] + (E.goal === 'hold' ? ` for ${E.limit} moves` : ` within ${E.limit} moves`))); };
-  const done = (won, why) => { over = true; if (won) { const l = endLog(); l[E.id] ||= []; l[E.id].push(todayKey()); save(); haptic([40, 40, 80]); sfx.win(); onWin?.(); } else sfx.bad();
-    const st = endState(E.id);
-    msg.replaceChildren(h('b', { style: { color: won ? 'var(--good)' : 'var(--bad)' } }, why), h('div', { class: 'muted' }, won ? (st.reliable ? 'Reliable.' : `Won on ${new Set(endLog()[E.id]).size} of 3 days.`) : 'Try again.'), h('button', { class: 'btn sm primary', style: { marginTop: 8 }, onclick: reset }, 'Again')); };
-  const myMoves = () => Math.floor((plies + (me === 'w' ? 1 : 0)) / 2);
+export const endState = (id) => { const l = endLog()[id] || []; const d = new Set(l).size; return { n: l.length, days: d, last: l.at(-1) || null, reliable: d >= 3 }; };
+export function endgameTrainer(E, { onWin, onNext } = {}) {
+  let g, over, busy, board, plies = 0, hinted; const me = E.fen.split(' ')[1]; const coach = coachBox(); const slot = h('div', { class: 'bslot' }), row = h('div', { class: 'btnrow' }); const holder = frame(coach, slot, null, row);
+  const myMoves = () => Math.floor((plies + (me === 'w' ? 1 : 0)) / 2); const count = () => `${myMoves()}/${E.limit}`;
+  const done = (won, why) => { over = true; M.update(C(), E.sk, E.b, won && !hinted, { w: .7 }); if (won) { (endLog()[E.id] ||= []).push(todayKey()); haptic([40, 40, 80]); sfx.win(); onWin?.(); } else sfx.bad(); save(); const st = endState(E.id);
+    coach.say(won ? L.endWon : L.endLost, { kick: why, right: h('span', { class: 'runs' }, [0, 1, 2].map((k) => h('i', { class: k < st.days ? 'on' : '' }))), tone: won ? 'good' : 'bad' }); row.replaceChildren(btn('Again', reset, !won || !onNext), onNext ? btn('Continue', onNext, won) : null); return true; };
   const check = (m, byMe) => {
-    if (g.isCheckmate()) return done(g.turn() !== me, g.turn() !== me ? 'Checkmate' : 'You got mated');
-    if (m?.promotion && byMe && E.goal === 'promote') return done(true, 'Promoted');
-    if (m?.promotion && !byMe) return done(false, 'The other side made a queen');
-    if (g.isDraw() || g.isStalemate()) return done(E.goal === 'hold', E.goal === 'hold' ? 'Draw: you held it' : g.isStalemate() ? 'Stalemate: that is a draw' : g.isInsufficientMaterial() ? 'Draw: not enough pieces left to mate' : 'Draw');
-    if (E.goal === 'hold' && myMoves() >= E.limit) return done(true, `Held for ${E.limit} moves`);
-    if (E.goal !== 'hold' && myMoves() >= E.limit) return done(false, 'Out of moves for this try');
-    return false;
+    if (g.isCheckmate()) return done(g.turn() !== me, 'Checkmate'); if (m?.promotion && byMe && E.goal === 'promote') return done(true, 'New queen'); if (m?.promotion && !byMe) return done(false, 'They queened');
+    if (g.isDraw() || g.isStalemate()) return done(E.goal === 'hold', g.isStalemate() ? 'Stalemate' : 'Draw'); if (myMoves() >= E.limit) return done(E.goal === 'hold', E.goal === 'hold' ? 'Held' : 'Out of moves'); return false;
   };
-  const reset = () => { g = new Chess(E.fen); over = false; thinking = false; plies = 0; board = Board({ game: () => g, orient: me, canMove: (col) => !over && !thinking && col === me, onMove }); holder.replaceChildren(board.el); tip(); };
-  async function onMove(mv) {
-    let m; try { m = g.move(mv); } catch { return board.draw(); }
-    plies++; board.last = m; sound(m); board.draw(); if (check(m, true)) return;
-    thinking = true; const game = g; const u = await engineMove(game, 7); await new Promise((r) => setTimeout(r, 250));
-    if (!holder.isConnected || over || g !== game) return; let r; try { r = uciMove(g, u); } catch { thinking = false; return; } plies++; thinking = false; board.last = r; sound(r); board.draw();
-    if (E.goal === 'promoteSafe' && g.history({ verbose: true }).at(-2)?.promotion) { const q = g.history({ verbose: true }).at(-2); if (r.to !== q.to) return done(true, 'Promoted and kept the queen'); return done(false, 'The new queen was taken'); }
-    check(r, false);
+  function reset() {
+    g = new Chess(E.fen); over = busy = hinted = false; plies = 0; board = Board({ game: () => g, orient: me, canMove: (c) => !over && !busy && c === me, onMove }); slot.replaceChildren(board.el); coach.say(L.goal[E.goal], { kick: E.n, right: `0/${E.limit}` });
+    row.replaceChildren(btn('Hint', async () => { if (over || busy) return; hinted = true; const a = await analyse(g.fen(), 16); if (a.best) board.arrows([[a.best.slice(0, 2), a.best.slice(2, 4), 'g']]); }), btn('Restart', reset), onNext ? btn('Skip', onNext) : null);
   }
-  reset();
-  return h('div', { class: 'stack', style: { gap: 8 } }, title ? h('b', { style: { fontSize: '20px' } }, E.n) : null, msg, holder,
-    h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: async () => { if (over || thinking) return; const a = await analyse(g.fen(), 16); board.mark({ [a.best.slice(0, 2)]: 'hint', [a.best.slice(2, 4)]: 'hint' }); setTimeout(() => board.mark({}), 2500); } }, 'Hint'), h('button', { class: 'btn', onclick: reset }, 'Restart')));
+  async function onMove(mv) {
+    let m; try { m = g.move(mv); } catch { return board.draw(); } plies++; board.last = m; sound(m); board.arrows([]); if (check(m, true)) return; busy = true; const game = g; const u = await engineMove(game, 7); await new Promise((r) => setTimeout(r, 250));
+    if (!holder.isConnected || over || g !== game) return; let r; try { r = uciMove(g, u); } catch { busy = false; return; } plies++; busy = false; board.last = r; sound(r); board.draw(); coach.set(null, count());
+    if (E.goal === 'promoteSafe') { const q = g.history({ verbose: true }).at(-2); if (q?.promotion) return r.to !== q.to ? done(true, 'Queen is safe') : done(false, 'Queen was taken'); } check(r, false);
+  }
+  reset(); return holder;
 }
-export const nextEndgame = () => ENDGAMES.find((e) => !endState(e.id).reliable) || ENDGAMES[Math.floor(Math.random() * ENDGAMES.length)];
-route(/^train\/endgames$/, () => page({ title: 'Endgames', sub: 'Win these against Stockfish until they are reliable: won on three different days.', back: 'train' },
-  group(...ENDGAMES.map((e) => { const s = endState(e.id); return row({ icon: s.reliable ? 'check' : 'flag', tone: s.reliable ? 'g' : 's', title: e.n, sub: e.s, detail: s.reliable ? 'Reliable' : s.n ? s.n + ' won' : '', href: '#/train/endgame/' + e.id }); })),
-  sec('Endgame puzzles'), group(row({ icon: 'target', title: 'Pawn endings', href: '#/train/puzzles?theme=pawnEndgame' }), row({ icon: 'target', title: 'Rook endings', href: '#/train/puzzles?theme=rookEndgame' }), row({ icon: 'target', title: 'All endgames', href: '#/train/puzzles?theme=endgame' }))));
-route(/^train\/endgame\/(\w+)$/, (id) => {
-  const E = ENDGAMES.find((x) => x.id === id); if (!E) return page({ title: 'Not found', back: 'train/endgames' });
-  return page({ title: E.n, back: 'train/endgames', large: false, right: h('button', { class: 'iconbtn', onclick: () => boardSettings(), 'aria-label': 'Board settings' }, icon('gear')) }, endgameTrainer(E, { title: false }));
-});
-export { sheet, toast };
+export const nextEndgame = (sk) => { const t = todayKey(); const open = ENDGAMES.filter((e) => !endState(e.id).reliable && endState(e.id).last !== t); return open.find((e) => e.sk === sk) || open[0] || [...ENDGAMES].sort((a, b) => (endState(a.id).last || '').localeCompare(endState(b.id).last || ''))[0]; };
+route(/^train\/endgames$/, () => page({ title: 'Endgames', back: 'train' }, sec('Win these on three days'), list(...ENDGAMES.map((e) => { const s = endState(e.id); return line({ title: e.n, state: s.reliable ? tick() : s.days ? s.days + '/3' : null, href: '#/train/endgame/' + e.id }); })), sec('Endgame puzzles'), list(...['pawnEndgame', 'rookEndgame', 'queenEndgame'].map((t) => line({ title: themeName(t), href: '#/train/puzzles?theme=' + t })))));
+route(/^train\/endgame\/(\w+)$/, (id) => { const E = ENDGAMES.find((x) => x.id === id); if (!E) return page({ title: 'Not found', back: 'train/endgames' }); return page({ title: E.n, back: 'train/endgames', large: false, right: voiceBtn() }, endgameTrainer(E)); });
+export { sheet, toast, boardSettings };

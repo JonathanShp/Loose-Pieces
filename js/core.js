@@ -32,6 +32,8 @@ export function h(tag, props, ...kids) {
 // ---------- icons (24px stroke set) ----------
 // Filled icons: Material Symbols Rounded (fill, weight 700), Apache-2.0.
 const P = {
+  bars: 'M190 -430h90q40 0 40 40v190q0 40-40 40h-90q-40 0-40-40v-190q0-40 40-40ZM435 -620h90q40 0 40 40v380q0 40-40 40h-90q-40 0-40-40v-380q0-40 40-40ZM680 -810h90q40 0 40 40v570q0 40-40 40h-90q-40 0-40-40v-570q0-40 40-40Z',
+  rook: 'M230 -230h500q40 0 40 40v30q0 40-40 40h-500q-40 0-40-40v-30q0-40 40-40ZM310 -560h340q20 0 20 20v260q0 20-20 20h-340q-20 0-20-20v-260q0-20 20-20ZM260 -660h440q30 0 30 30v70q0 30-30 30h-440q-30 0-30-30v-70q0-30 30-30ZM255 -840h70q25 0 25 25v190q0 25-25 25h-70q-25 0-25-25v-190q0-25 25-25ZM445 -840h70q25 0 25 25v190q0 25-25 25h-70q-25 0-25-25v-190q0-25 25-25ZM635 -840h70q25 0 25 25v190q0 25-25 25h-70q-25 0-25-25v-190q0-25 25-25Z',
   today: 'M135-189v-377q0-22.25 9.38-42 9.37-19.75 27.62-33l251-189q24.68-19 56.84-19Q512-849 537-830l251 189q18.25 13.25 28.13 33 9.87 19.75 9.87 42v377q0 39.75-27.62 66.87Q770.75-95 731-95H613q-19.75 0-33.37-13.63Q566-122.25 566-142v-217q0-19.75-13.62-33.38Q538.75-406 519-406h-78q-19.75 0-33.37 13.62Q394-378.75 394-359v217q0 19.75-13.62 33.37Q366.75-95 347-95H229q-39.75 0-66.87-27.13Q135-149.25 135-189Z',
   study: 'm127-136-23-7q-32.6-14-44.3-48Q48-225 67-258l60-136v258Zm186 78q-34 0-58-24t-24-58v-207l92 262q1 8 5 14t11 13h-26Zm221-9q-32 12-64.5-4.5T424-122L233-641q-14-34 2-65t51-45l318-115q33-11 65 5t46 50l191 514q9 35-5.5 68T851-183L534-67Zm-73-497q16.3 0 29.15-12.45Q503-588.9 503-606q0-16.3-12.99-29.15Q477.02-648 460.51-648q-16.51 0-29.01 12.99t-12.5 29.5q0 16.51 12.45 29.01T461-564Z',
   speak: 'M480-389q-55 0-92-38.92-37-38.91-37-95.08v-246q0-52.67 37.44-90.33Q425.88-897 479.94-897T572-859.33q38 37.66 38 90.33v246q0 56.17-37.5 95.08Q535-389 480-389Zm-41 273v-97q-107-11-184-85.5T164-481q-3-16.85 8.59-29.43 11.6-12.57 29.5-12.57 17.91 0 30.41 12.5T249-480q15 84 81.21 136t149.44 52q85.35 0 150.85-52T712-480q3-18 15.68-30.5 12.67-12.5 30.5-12.5Q776-523 787-509.93q11 13.08 9 29.93-15 106-91 181t-184 86v97q0 17.75-12.18 29.87Q496.65-74 479.82-74 463-74 451-86.13 439-98.25 439-116Z',
@@ -199,11 +201,11 @@ export async function render() {
       break;
     }
   }
-  const TAB_OF = { session: 'today', settings: 'today', setup: 'setup', review: 'train' };
+  const TAB_OF = { session: 'today', settings: 'today', setup: 'setup', about: 'today', review: 'train', game: 'train', play: 'train' };
   const tab = TAB_OF[path.split('/')[0]] || path.split('/')[0];
   document.body.dataset.tab = tab;
   // Training screens fit one phone screen: no page scrolling, the board takes the space that is left.
-  document.body.classList.toggle('fit', /^(session|review\/solve|train\/(puzzles|opening\/|endgame\/|lesson\/))/.test(path));
+  document.body.classList.toggle('fit', /^(session$|play$|game\/|review\/solve|train\/(puzzles|vision|retest|opening\/|endgame\/|lesson\/))/.test(path));
   $$('.tabbar a').forEach((a) => { const on = a.dataset.tab === tab; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   window.scrollTo(0, path.includes('/') ? 0 : scrollMem[path] || 0);
   onScroll();
@@ -220,7 +222,7 @@ export async function keepAwake(on) { try { if (on && !wl) { wl = await navigato
 // Short and quiet (UI sounds under 250ms, mobile levels kept low), always paired with a visual or haptic cue. Toggle in Settings.
 let actx;
 const sndOn = () => S.sound !== false;
-const ac = () => { actx ||= new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); return actx; };
+export const ac = () => { actx ||= new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); return actx; };
 function tone(freq, dur, vol, type = 'sine', at = 0, slide = 0) {
   const c = ac(); const t = c.currentTime + at; const o = c.createOscillator(), g = c.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);

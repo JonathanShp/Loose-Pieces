@@ -2,6 +2,8 @@
 import { h, icon, S, save, sheet, seg, haptic, sfx, play } from './core.js';
 import { Chess } from '../vendor/chess.js';
 import { PIECES } from './pieces.js';
+import { L } from './coach.js';
+import { TIPS } from './data-lines.js';
 export { Chess };
 
 // ---------- Engine (Stockfish 19 lite, single-threaded WASM in a worker) ----------
@@ -14,8 +16,9 @@ const send = (c) => eng().postMessage(c);
 function run(cmds, until) { return (chain = chain.then(() => new Promise((res) => { const lines = []; listener = (l) => { lines.push(l); if (until.test(l)) { listener = null; res(lines); } }; cmds.forEach(send); }))); }
 const toScore = (l) => { const m = l.match(/score (cp|mate) (-?\d+)/); if (!m) return null; return m[1] === 'mate' ? (+m[2] > 0 ? 10000 - +m[2] : -10000 - +m[2]) : +m[2]; };
 // score is from the side to move, in centipawns (mate = +-10000 minus distance)
-export async function analyse(fen, depth = 10) {
-  const lines = await run(['setoption name Skill Level value 20', 'position fen ' + fen, 'go depth ' + depth], /^bestmove/);
+// `only` limits the search to some moves (used to ask how good the second best move was).
+export async function analyse(fen, depth = 10, only = null) {
+  const lines = await run(['setoption name Skill Level value 20', 'position fen ' + fen, 'go depth ' + depth + (only ? ' searchmoves ' + only.join(' ') : '')], /^bestmove/);
   let score = 0, pv = [];
   for (const l of lines) if (/ pv /.test(l)) { const s = toScore(l); if (s !== null) { score = s; pv = l.split(' pv ')[1].split(' '); } }
   return { score, best: (lines.at(-1).match(/bestmove (\S+)/) || [])[1], pv };
@@ -39,10 +42,10 @@ export const sanOf = (fen, u) => { try { return uciMove(new Chess(fen), u).san; 
 const FILES = 'abcdefgh';
 export const THEMES = [['ocean', 'Ocean', '#EEF3F2', '#4FA39A'], ['classic', 'Classic', '#F0D9B5', '#B58863'], ['green', 'Tournament', '#EEEED2', '#769656'], ['blue', 'Ice', '#DEE3E6', '#8CA2AD'], ['purple', 'Grape', '#ECE6FA', '#9C86D6'], ['coral', 'Coral', '#FFF1EC', '#F07A62'], ['night', 'Night', '#A7B0BE', '#4B5563']];
 export const opt = (k, d = true) => S.chess[k] ?? d;
-export function Board({ game, orient = 'w', canMove = () => true, onMove, coords = opt('coords'), dots = opt('dots') }) {
+export function Board({ game, orient = 'w', canMove = () => true, onMove, onTap, coords = opt('coords'), dots = opt('dots') }) {
   const th = THEMES.find((t) => t[0] === (S.chess.theme || 'green')) || THEMES[0];
   const el = h('div', { class: 'board', role: 'grid', 'aria-label': 'Chess board', style: { '--l': th[2], '--d': th[3] } });
-  let sel = null, last = null, marks = {}, ghost = null, dragFrom = null, arrows = [];
+  let sel = null, last = null, marks = {}, ghost = null, dragFrom = null, arrows = [], badge = null;
   const sqName = (r, f) => orient === 'w' ? FILES[f] + (8 - r) : FILES[7 - f] + (r + 1);
   const xy = (sq) => { const f = FILES.indexOf(sq[0]), r = +sq[1]; return orient === 'w' ? [f + .5, 8.5 - r] : [7.5 - f, r - .5]; };
   const draw = () => {
@@ -58,6 +61,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
         coords && r === 7 ? h('span', { class: 'co f' }, sq[0]) : null, coords && f === 0 ? h('span', { class: 'co r' }, sq[1]) : null);
     }));
     if (arrows.length) el.append(arrowSvg(arrows, xy));
+    if (badge) { const [x, y] = xy(badge[0]); el.append(h('i', { class: 'mb ' + badge[1], 'aria-hidden': 'true', style: { left: Math.min(94, (x + .42) * 12.5) + '%', top: Math.max(6, (y - .42) * 12.5) + '%' } }, badge[2] || icon('check'))); }
   };
   const tryMove = async (from, to) => {
     const g = game(); const ms = g.moves({ square: from, verbose: true }).filter((m) => m.to === to);
@@ -68,7 +72,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
   };
   const sqAt = (x, y) => document.elementFromPoint(x, y)?.closest('.sq')?.dataset.sq;
   el.onpointerdown = (e) => {
-    const sq = e.target.closest('.sq')?.dataset.sq; if (!sq) return; const g = game(); const p = g.get(sq);
+    const sq = e.target.closest('.sq')?.dataset.sq; if (!sq) return; if (onTap) return onTap(sq); const g = game(); const p = g.get(sq);
     if (sel && sel !== sq && g.moves({ square: sel, verbose: true }).some((m) => m.to === sq)) { tryMove(sel, sq); return; }
     if (p && p.color === g.turn() && canMove(p.color)) {
       e.preventDefault(); sel = sq; haptic(4); draw(); dragFrom = null;
@@ -82,7 +86,7 @@ export function Board({ game, orient = 'w', canMove = () => true, onMove, coords
   };
   draw();
   const box = h('div', { class: 'bwrap' }, el);
-  return { el: box, draw, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
+  return { el: box, draw, get game() { return game(); }, set last(v) { last = v; }, get last() { return last; }, set orient(v) { orient = v; draw(); }, get orient() { return orient; }, mark(m) { marks = m || {}; draw(); }, badge(b) { badge = b; draw(); }, arrows(a) { arrows = a || []; draw(); }, get arrowList() { return arrows; }, clearSel() { sel = null; } };
 }
 
 // ---------- Arrows ----------
@@ -183,63 +187,56 @@ export const moveLabel = (ply, san) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '
 // The Scan row: tap Checks, Captures or Threats to draw them all as arrows. Tap again to clear.
 export function scanBar(board, getG, { base = () => [] } = {}) {
   let on = null;
-  const el = h('div', { class: 'scan' });
+  const el = h('div', { class: 'scan', role: 'group', 'aria-label': 'Scan the board' });
   const kinds = [['checks', 'Checks'], ['caps', 'Captures'], ['threats', 'Threats']];
   const draw = () => { const s = scan(getG());
-    el.replaceChildren(h('span', { class: 'lbl' }, 'Scan'), ...kinds.map(([k, l]) => h('button', { class: 'chip sm' + (on === k ? ' on' : '') + (k === 'threats' ? ' them' : ''), 'aria-pressed': String(on === k),
-      onclick: () => { on = on === k ? null : k; board.arrows(on ? (s[k].length ? s[k] : []) : base()); draw(); } }, l, h('i', null, String(s[k].length))))); };
+    el.replaceChildren(...kinds.map(([k, l]) => h('button', { class: (on === k ? 'on' : '') + (k === 'threats' ? ' them' : ''), 'aria-pressed': String(on === k),
+      onclick: () => { on = on === k ? null : k; board.arrows(on ? (s[k].length ? s[k] : []) : base()); draw(); } }, l, h('b', null, String(s[k].length))))); };
   draw();
   return { el, refresh() { on = null; draw(); }, get on() { return on; } };
 }
 
-export function puzzleView(P, { onDone, prompt, tip } = {}) {
+// `coach` is the speech bubble. onDone({ ok }) fires once, on the first outcome: right without help, or a miss.
+export function puzzleView(P, { onDone, onSolved, coach, nudge, tip, intro, kick, right } = {}) {
   let g = new Chess(P.fen); let lastPre = null;
   if (P.pre) { try { lastPre = uciMove(g, P.pre); } catch { } }
-  const startFen = g.fen();
-  const side = g.turn(); let step = 0, failed = false, solved = false, hinted = false, replaying = false;
-  const head = () => h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move');
-  const msg = h('div', { class: 'card pzmsg' }, h('b', null, (side === 'w' ? 'White' : 'Black') + ' to move. '), h('span', { class: 'muted' }, prompt || 'Find the best move.'));
-  const preArrow = () => [];
+  const startFen = g.fen(); const side = g.turn(); let step = 0, failed = false, solved = false, replaying = false, help = 0, wrongs = 0;
+  const say = (t, o = {}) => coach?.say(t, o);
+  say(intro || L.toMove[side], { kick, right });
+  const fail = () => { if (!failed) { failed = true; onDone?.({ ok: false }); } };
   const sols = () => { const t = new Chess(startFen); const out = []; for (const u of P.sol) { let m; try { m = uciMove(t, u); } catch { break; } out.push(m); } return out; };
-  const line = () => sols().map((m) => m.san).join(' ');
-  const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); onDone?.({ ok: !failed, hinted }); bar.refresh();
-    msg.replaceChildren(h('b', { style: { color: failed ? 'var(--warn)' : 'var(--good)' } }, failed ? 'Solved, after a miss' : 'Solved'),
-      h('button', { class: 'btn sm', style: { float: 'right', marginTop: -8 }, onclick: replay }, 'See why')); };
-  // Step through the solution with arrows and one sentence per move.
-  function replay() {
+  const finish = () => { solved = true; haptic([40, 40, 80]); sfx.win(); if (!failed) onDone?.({ ok: true }); bar.refresh(); say(failed ? L.solvedLate : tip || L.right, { tone: failed ? '' : 'good' }); onSolved?.({ ok: !failed }); };
+  // Step through the solution: each move with what it hits.
+  function replay(btns) {
     replaying = true; const ms = sols(); let k = 0;
     const draw = () => {
       g = new Chess(startFen); for (let j = 0; j < k; j++) g.move(ms[j].san);
-      const m = ms[k - 1]; const mine = m ? m.color === side : false;
-      board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine) : []);
-      msg.replaceChildren(h('div', { class: 'stepline' }, h('span', { class: 'pill' + (m ? (mine ? ' g' : '') : '') }, m ? (mine ? 'Your move' : 'Their reply') : 'Start'), h('span', { class: 'small dim' }, `${k} of ${ms.length}`)),
-        h('div', { style: { marginTop: 6, fontWeight: 700 } }, m ? m.san + ': ' + describeMove(g, m, mine) : (tip || 'The start. Their last move is on the coloured squares.')),
-        h('div', { class: 'btnrow', style: { marginTop: 8 } }, h('button', { class: 'btn sm', disabled: k === 0, onclick: () => { k--; draw(); } }, 'Back'),
-          h('button', { class: 'btn sm primary', onclick: () => { if (k < ms.length) { k++; draw(); } else { k = 0; draw(); } } }, k < ms.length ? 'Next move' : 'From the start')));
+      const m = ms[k - 1]; const mine = m ? m.color === side : false; board.last = m || lastPre; board.mark({}); board.arrows(m ? moveArrows(g, m, mine) : []); bar.refresh();
+      say(m ? describeMove(g, m, mine) : 'From the start.', { kick: m ? (mine ? 'You: ' : 'They: ') + m.san : 'Start', right: `${k}/${ms.length}`, quiet: true });
+      btns({ back: k ? () => { k--; draw(); } : null, next: k < ms.length ? () => { k++; draw(); } : null });
     };
-    draw();
+    k = 1; draw();
   }
   const board = Board({ game: () => g, orient: side, canMove: (c) => !solved && !replaying && c === side, onMove: (mv) => {
     const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
     const want = P.sol[step]; const isWant = m.from + m.to === want.slice(0, 4) && (!m.promotion || m.promotion === (want[4] || 'q'));
     if (isWant || t.isCheckmate()) {
-      g.move(mv); board.last = m; sound(m); board.mark({}); board.arrows([]); step++;
+      g.move(mv); board.last = m; sound(m); board.mark({}); board.arrows([]); step++; help = 0;
       if (t.isCheckmate() || step >= P.sol.length) return finish();
-      msg.replaceChildren(h('b', { style: { color: 'var(--good)' } }, 'Right. Keep going.'));
+      say(L.keep, { tone: 'good' });
       setTimeout(() => { const r = uciMove(g, P.sol[step]); board.last = r; sound(r); board.arrows([]); bar.refresh(); step++; if (step >= P.sol.length) finish(); }, 450);
     } else {
-      if (!failed) { failed = true; onDone?.({ ok: false, first: true }); }
-      haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); setTimeout(() => board.mark({}), 600);
-      msg.replaceChildren(h('b', { style: { color: 'var(--bad)' } }, 'Not this one'), h('div', { class: 'muted' }, 'Tap Scan under the board.'));
+      fail(); wrongs++; haptic([30, 40, 30]); sfx.bad(); board.mark({ [mv.to]: 'bad' }); setTimeout(() => { if (!solved) board.mark({}); }, 600);
+      say(wrongs === 1 && nudge ? nudge : L.wrong, { tone: 'bad' });
     }
   } });
-  const bar = scanBar(board, () => g, { base: () => (step === 0 ? preArrow() : []) });
-  board.last = lastPre; board.arrows(preArrow());
-  const api = {
-    board, msg, scan: bar.el, get solved() { return solved; }, get failed() { return failed; }, replay,
-    hint: () => { if (solved) return; hinted = true; if (!failed) { failed = true; onDone?.({ ok: false, first: true }); } board.mark({ [P.sol[step].slice(0, 2)]: 'hint' }); },
-    show: () => { if (solved) return; hinted = true; if (!failed) { failed = true; onDone?.({ ok: false, first: true }); } const u = P.sol[step]; board.mark({ [u.slice(0, 2)]: 'hint', [u.slice(2, 4)]: 'hint' }); board.arrows([[u.slice(0, 2), u.slice(2, 4), 'g']]); },
-  };
-  return api;
+  const bar = scanBar(board, () => g);
+  board.last = lastPre; board.draw();
+  return { board, scan: bar.el, get solved() { return solved; }, get failed() { return failed; }, get fen() { return g.fen(); }, side, replay,
+    // One Hint button: first a nudge, then the piece, then the move.
+    hint() { if (solved || replaying) return; fail(); help++; const u = P.sol[step];
+      if (help === 1 && nudge) return say(nudge); board.mark({ [u.slice(0, 2)]: 'hint', ...(help > 2 || !nudge && help > 1 ? { [u.slice(2, 4)]: 'hint' } : {}) });
+      if (help > 2 || (!nudge && help > 1)) { board.arrows([[u.slice(0, 2), u.slice(2, 4), 'g']]); say(L.shown); } else say(L.hintPiece); } };
 }
+export const tipOf = (themes) => { const t = themes.find((x) => TIPS[x] && !/^mateIn/.test(x)) || themes.find((x) => TIPS[x]); return t ? TIPS[t] : null; };
 export const icn = icon;
