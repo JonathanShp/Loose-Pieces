@@ -4,7 +4,7 @@ import { boardSettings, analyse } from './board.js';
 import { startFelt } from './felt.js';
 import { PIECES } from './pieces.js';
 import { coachBox, voiceBtn, voiceOn, hush, saveVoice, L } from './coach.js';
-import { M, puzzleRun, mixPlan, placement, lessonFor, demoRun, visionRun, nextOpening, openingById, openingTrainer, dueOpenings, opState, playOut, ENDGAMES, endState, endgameTrainer, nextEndgame, dueCount, puzzles, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS, line, list, frame, btn, btnrow, PLAY_MOVES } from './train.js';
+import { M, puzzleRun, mixPlan, placement, lessonFor, demoRun, visionRun, nextOpening, openingById, openingTrainer, dueOpenings, opState, playOut, planThenPlay, ENDGAMES, endState, endgameTrainer, nextEndgame, dueCount, puzzles, TACTICS, ENDINGS, SOURCES, ALL_OPENINGS, line, list, frame, btn, btnrow, PLAY_MOVES } from './train.js';
 import { checkUser, sync, netError, rapidNow, reviewDue, ratingChart, autoAnalyze, latestGame, waiting } from './ccom.js';
 import { openGame, solveRun, gameRow } from './games.js';
 
@@ -27,7 +27,7 @@ const weights = () => M.dayWeights(C(), rapidNow(), reviewDue().length);
 const todayType = () => dayRec()?.type || M.nextDay(C().credit, weights());
 const shares = () => M.dailyShares(C(), rapidNow());
 function todayFocus(ty) { const r = dayRec(); if (r?.focus && r.type === ty) return r.focus; return ty === 'tactics' ? M.pickFocus(C(), shares()) : ty === 'endgames' ? M.pickFocus(C(), shares(), M.ENDSK) : ty === 'openings' ? 'open' : 'games'; }
-// The coach only names a weakness when your own games show it (five or more analysed).
+// The coach only names a weakness when your own games show it (three or more analysed).
 function todayLine(ty, f) {
   if (dayRec()?.done) return L.doneToday; if (!S.ccom.user && !Object.keys(C().games).length) return ty === 'games' ? L.connect : L.focus[f];
   if (f !== 'games' && M.topCosts(C(), rapidNow()).some((x) => x.s === f)) return L.why[f]; const hb = M.habits(C()); if (ty === 'games') return hb.rush ? L.rush : hb.late ? L.late : hb.thrown ? L.thrown : L.focus.games; return L.focus[f];
@@ -61,6 +61,7 @@ const nameField = (onGo) => { const i = h('input', { class: 'field', placeholder
 route(/^setup$/, () => {
   const holder = h('div', { class: 'setup' }); const fit = (on) => document.body.classList.toggle('fit', on);
   const step1 = () => { const gp = goalPicker(); const c = coachBox(); c.say(L.hello, { quiet: true }); holder.replaceChildren(h('div', { class: 'stack' }, h('h1', { class: 'ltitle' }, '15 minutes a day'), c.el, h('div', { class: 'card' }, gp.el), h('button', { class: 'btn primary block', onclick: () => { gp.save(); step2(); } }, 'Next'))); };
+  const up = (fn) => h('button', { class: 'nb sback', onclick: fn }, icon('back'), h('span', null, 'Back'));
   const step2 = () => {
     const msg = h('p', { class: 'small muted', style: { margin: 0 } }, 'No password. The app reads your public games.'); const inp = nameField(() => goBtn.click());
     const goBtn = h('button', { class: 'btn primary block', onclick: async () => {
@@ -68,9 +69,9 @@ route(/^setup$/, () => {
       try { const r = await checkUser(inp.value); S.ccom.user = r.user; S.ccom.rapid = r.rapid; S.setup = { ...(S.setup || {}), rapid0: r.rapid }; save(); msg.textContent = r.rapid ? `Found. Rapid rating ${r.rapid}.` : 'Found, no rapid rating yet.'; sync().catch(() => { }); setTimeout(step3, 900); }
       catch (e) { msg.textContent = netError(e); goBtn.disabled = false; }
     } }, 'Connect');
-    const c = coachBox(); holder.replaceChildren(h('div', { class: 'stack' }, h('h1', { class: 'ltitle' }, 'Your games'), c.el, h('div', { class: 'card stack' }, inp, msg), goBtn, h('button', { class: 'btn ghost block', onclick: step3 }, 'Skip for now'))); c.say(L.connect);
+    const c = coachBox(); holder.replaceChildren(h('div', { class: 'stack' }, up(step1), h('h1', { class: 'ltitle' }, 'Your games'), c.el, h('div', { class: 'card stack' }, inp, msg), goBtn, h('button', { class: 'btn ghost block', onclick: step3 }, 'Skip for now'))); c.say(L.connect);
   };
-  const step3 = () => { fit(true); placement(holder, (est) => { fit(false); step4(est); }); };
+  const step3 = () => { fit(true); placement(holder, (est) => { fit(false); step4(est); }); holder.prepend(up(() => { fit(false); step2(); })); };
   const step4 = (est) => {
     S.setup = { ...(S.setup || {}), date: todayKey(), pz0: est }; if (S.setup.rapid0 == null && S.ccom.rapid != null) S.setup.rapid0 = S.ccom.rapid; save(); const c = coachBox();
     holder.replaceChildren(h('div', { class: 'stack' }, h('h1', { class: 'ltitle' }, 'You are ready'), c.el, h('div', { class: 'hero' }, h('div', { class: 'k' }, 'Puzzle level'), h('div', { class: 'big' }, String(est)), h('div', { class: 'sub' }, 'It moves as you train. It runs higher than a game rating.')), h('button', { class: 'btn primary block', onclick: () => go('today') }, 'See today'))); c.say(L.ready);
@@ -108,12 +109,15 @@ route(/^today$/, () => {
 const OP_FAMILY = { italian: 'Italian_Game', italian2: 'Italian_Game', friedliver: 'Italian_Game', twoknightsb: 'Italian_Game', e5black: 'Italian_Game', ruy: 'Ruy_Lopez', ruyb: 'Ruy_Lopez', scotch: 'Scotch_Game', scotchb: 'Scotch_Game', caro: 'Caro-Kann_Defense', caroadv: 'Caro-Kann_Defense', scandi: 'Scandinavian_Defense', frenchadv: 'French_Defense', alapin: 'Sicilian_Defense', qg: 'Queens_Gambit_Declined', qgd: 'Queens_Gambit_Declined', qgdexch: 'Queens_Gambit_Declined', vienna: 'Vienna_Game', viennab: 'Vienna_Game', philidorw: 'Philidor_Defense', englishb: 'English_Opening', london: 'London_System', londonb: 'London_System', londonkid: 'London_System', scholar: 'Kings_Pawn_Game' };
 function blocksFor(ty, rec, count, timeUp) {
   const c = C(); let last = null;
+  // Positions from your own games, the ones about today's idea first.
+  const own = (f, max) => (reviewDue().length ? [{ n: 'From your games', run: (b, next) => solveRun(b, { skill: f, max, onEmpty: next, ...count }) }] : []);
   const mixed = (name, plan) => ({ n: name, run: (b, next) => puzzleRun(b, { plan, stop: timeUp, onEnd: next, ...count }) });
   if (ty === 'tactics') {
     const f = rec.focus; const l = rec.lesson ? TACTICS.find((x) => x.id === rec.lesson) || lessonFor(f) : lessonFor(f); rec.lesson = l.id; const has = f !== 'hang';
     return [
       { n: 'Warm-up', run: (b, next) => visionRun(b, { rounds: f === 'threat' || f === 'hang' ? ['hit', 'safe', 'hit'] : ['hit', 'loose', 'safe'], onEnd: next, ...count }) },
       { n: 'Lesson', run: (b, next) => demoRun(b, l, { onEnd: next, endLabel: 'Practice' }) },
+      ...own(f, 3),
       { n: 'Practice', run: (b, next) => (has ? puzzleRun(b, { count: 5, intro: L.practice, plan: () => ({ skill: f, label: M.SKILLS[f][3][0], allowDue: false }), onEach: (e) => { count.onEach(e); if (!e.P.th.includes('mate')) last = e.P; }, onEnd: ({ last: q }) => { last = q && !q.P.th.includes('mate') ? q : null; next(); } }) : visionRun(b, { rounds: ['safe', 'hit', 'safe', 'hit', 'safe'], onEnd: next, ...count })) },
       { n: 'Play it out', // Only from a position the engine agrees is won for you.
         run: async (b, next) => { let ok = false; try { if (last?.fen) { const r = await analyse(last.fen, 10); ok = (last.fen.split(' ')[1] === last.side ? r.score : -r.score) >= 200 && Math.abs(r.score) < 9990; } } catch { } if (!b.isConnected) return; ok ? b.replaceChildren(playOut({ fen: last.fen, side: last.side }, { moves: 8, intro: L.sparWin, onNext: next })) : next(); } },
@@ -123,8 +127,8 @@ function blocksFor(ty, rec, count, timeUp) {
   if (ty === 'openings') {
     const o = rec.open ? { id: rec.open, mode: 'drill' } : nextOpening(); rec.open = o.id; const O = openingById(o.id); const due = dueOpenings().filter((x) => x !== o.id)[0];
     return [
-      { n: O.name, run: (b, next) => b.replaceChildren(openingTrainer(O, { mode: o.mode, only: true, onNext: next })) },
-      { n: 'Play it out', run: (b, next) => b.replaceChildren(playOut(O, { moves: PLAY_MOVES, onNext: next })) },
+      { n: O.name, run: (b, next) => b.replaceChildren(openingTrainer(O, { mode: o.mode === 'learn' ? 'learn' : 'drill', only: true, onNext: next })) },
+      { n: 'Play it out', run: (b, next) => b.replaceChildren(planThenPlay(O, { onNext: next, nextLabel: 'Continue' })) },
       ...(due ? [{ n: openingById(due).name, run: (b, next) => b.replaceChildren(openingTrainer(openingById(due), { mode: 'drill', only: true, onNext: next })) }] : []),
       mixed('Opening puzzles', () => ({ op: OP_FAMILY[o.id], pool: 'opening' })),
     ];
@@ -134,6 +138,7 @@ function blocksFor(ty, rec, count, timeUp) {
     return [
       { n: 'Lesson', run: (b, next) => demoRun(b, l, { onEnd: next, endLabel: 'Try it' }) },
       { n: E.n, run: (b, next) => b.replaceChildren(endgameTrainer(E, { onNext: next })) },
+      ...own(rec.focus, 2),
       mixed('Endgame puzzles', (i) => (l.th && i < 3 ? { theme: l.th, label: l.th } : { pool: 'endgame' })),
     ];
   }
@@ -153,7 +158,9 @@ route(/^session$/, () => {
     if (!left && clock.isConnected) { rec.done = true; sfx.ok(); clock.replaceWith(h('a', { class: 'clock fin', href: '#/session/done' }, 'Finish')); } if (Math.round(rec.sec) % 10 === 0) save(); t = setTimeout(tick, 500); };
   onLeave(() => { clearTimeout(t); hush(); save(); keepAwake(false); }); keepAwake(true);
   const count = { onEach: ({ ok }) => { rec.n++; if (ok) rec.ok++; save(); } }; const blocks = blocksFor(ty, rec, count, timeUp); rec.step = Math.min(rec.step || 0, blocks.length - 1); save();
-  const segs = h('div', { class: 'segs', 'aria-hidden': 'true' }, blocks.map(() => h('i'))); const body = h('div'); const el = page({ title: blocks[rec.step].n, back: 'today', large: false, right }, segs, body);
+  const segs = h('div', { class: 'segs', 'aria-hidden': 'true' }, blocks.map(() => h('i'))); const body = h('div'); // Back: any earlier part again, or leave and pick up here later.
+  const menu = () => { const close = sheet('Session', list(...blocks.map((b, i) => line({ title: `${i + 1}. ${b.n}`, state: i < rec.step ? h('i', { class: 'tick' }, icon('check')) : i === rec.step ? 'Now' : null, onclick: () => { close(); start(i); } })), h('button', { class: 'ln', onclick: () => { close(); go('today'); } }, h('span', { class: 'lt' }, h('b', null, 'Leave'), h('small', null, 'Your place and time are kept.'))))); };
+  const el = page({ title: blocks[rec.step].n, back: menu, large: false, right }, segs, body);
   const start = (i) => { if (i >= blocks.length) return go('session/done'); rec.step = i; save(); el.querySelector('.nt').textContent = blocks[i].n; [...segs.children].forEach((s, j) => { s.className = j < i ? 'on' : j === i ? 'now' : ''; }); let used = false; blocks[i].run(body, () => { if (used) return; used = true; start(i + 1); }); };
   setTimeout(() => { if (!body.isConnected) return; start(rec.step); tick(); }); return el;
 });
@@ -227,7 +234,7 @@ route(/^settings$/, () => {
   const sw = (title, sub, get, set) => h('label', { class: 'ln' }, h('span', { class: 'lt' }, h('b', null, title), sub ? h('small', null, sub) : null), h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: get(), onchange: (e) => { set(e.target.checked); save(); } }));
   return page({ title: 'Settings', back: 'today' },
     sec('Chess.com'), h('div', { class: 'card stack' }, inp, saveB, msg),
-    sec('Coach'), list(sw('Coach voice', null, voiceOn, (v) => { S.voice = v; if (!v) hush(); }), sw('Look through my games', 'New rapid games, while the app is open', () => S.auto !== false, (v) => { S.auto = v; if (v) autoAnalyze(); })),
+    sec('Coach'), list(sw('Coach voice', null, voiceOn, (v) => { S.voice = v; if (!v) hush(); }), sw('Look through my games', 'New games, while the app is open', () => S.auto !== false, (v) => { S.auto = v; if (v) autoAnalyze(); })),
     sec('Board and sound'), list(line({ title: 'Board and pieces', onclick: () => boardSettings() }), sw('Sound effects', null, () => S.sound !== false, (v) => { S.sound = v; if (v) sfx.ok(); })),
     sec('Data'), list(line({ title: 'Export backup', onclick: exportData }), line({ title: 'Import backup', onclick: importData }), line({ title: 'About the plan', href: '#/about' }), h('button', { class: 'ln del', onclick: async () => { if (await confirmSheet('Start over?', 'All progress, the plan start date and your reviews on this device will be erased. This cannot be undone.', 'Erase')) { localStorage.removeItem('loosepieces.v1'); location.hash = ''; location.reload(); } } }, h('span', { class: 'lt' }, h('b', null, 'Start over')), icon('trash'))),
     h('p', { class: 'small foot' }, 'Not affiliated with Chess.com.'));
@@ -235,8 +242,8 @@ route(/^settings$/, () => {
 route(/^about$/, () => page({ title: 'About the plan', back: 'settings' },
   h('div', { class: 'card stack txt' },
     h('p', null, 'Below 1700, most games are lost to unsafe moves, not bad strategy (Dan Heisman). So safety and tactics come first, then endgames. Openings stay short.'),
-    h('p', null, 'The coach tracks 14 skills. Puzzles show what you can do, and mistakes in your rapid games show what costs you points. It trains the skills that cost you most, keeps every skill in the mix, and aims for about 8 right answers in 10.'),
-    h('p', null, 'Move labels in a review come from Stockfish on this phone. A brilliant move is a sound piece sacrifice, as Chess.com describes it. Chess.com does not publish every detail, so its labels and accuracy can differ.')),
+    h('p', null, 'The coach tracks 14 skills. Puzzles show what you can do, and mistakes in your games (all but bullet) show what costs you points. It trains the skills that cost you most, keeps every skill in the mix, and aims for about 8 right answers in 10.'),
+    h('p', null, 'Move labels in a review come from Stockfish on this phone. A brilliant move is a sound piece sacrifice, as Chess.com describes it. Chess.com does not publish every detail, so its labels can differ. Accuracy uses the Lichess formula, put on the Chess.com scale: tested on 120 public games, it was 5 points from Chess.com on average. When Chess.com has its own number for a game, the app shows that one.')),
   sec('Sources'), list(...Object.values(SOURCES).map(([t, u]) => h('a', { class: 'ln', href: u, target: '_blank', rel: 'noopener' }, h('span', { class: 'lt wrapt' }, h('b', null, t), h('small', null, u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]))))),
   h('p', { class: 'small foot' }, 'Engine: Stockfish 19 (GPLv3). Puzzles: Lichess database (CC0). Pieces: cburnett (CC BY-SA 3.0). Rules: chess.js (BSD-2). Sounds: Kenney (CC0). Voice: Kokoro (Apache-2.0).')));
 function exportData() {

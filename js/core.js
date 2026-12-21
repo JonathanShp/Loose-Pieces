@@ -118,7 +118,7 @@ export function toast(msg) {
 }
 export function sheet(title, body, opts = {}) {
   const scrim = h('div', { class: 'scrim' });
-  const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Sheet' }, h('div', { class: 'grab' }), title ? h('h3', null, title) : null, body);
+  const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Sheet' }, h('div', { class: 'grab' }), h('div', { class: 'sh' }, h('h3', null, title || ''), h('button', { class: 'shx', 'aria-label': 'Close', onclick: () => close() }, '\u2715')), body);
   const close = () => { scrim.classList.remove('in'); el.classList.remove('in'); setTimeout(() => { scrim.remove(); el.remove(); }, 320); opts.onClose?.(); document.removeEventListener('keydown', esck); };
   const esck = (e) => e.key === 'Escape' && close();
   scrim.onclick = close; document.addEventListener('keydown', esck);
@@ -152,7 +152,7 @@ export function promptSheet(title, { value = '', placeholder = '', multiline = f
 // page({title, sub, back, right, large}) → element with sticky navbar + optional large title
 export function page({ title, sub, back, right, large = true }, ...content) {
   const nav = h('div', { class: 'navbar' + (large ? '' : ' always') },
-    h('div', { class: 'nb' }, back ? h('button', { class: 'nb', style: { padding: '8px 4px', minWidth: 0 }, onclick: () => (typeof back === 'function' ? back() : history.length > 1 && lastWasInternal ? history.back() : go(back)), 'aria-label': 'Back' }, icon('back'), h('span', null, 'Back')) : null),
+    h('div', { class: 'nb' }, back ? h('button', { class: 'nb', style: { padding: '8px 4px', minWidth: 0 }, onclick: () => (typeof back === 'function' ? back() : goBack(back)), 'aria-label': 'Back' }, icon('back'), h('span', null, 'Back')) : null),
     h('div', { class: 'nt' }, title),
     h('div', { class: 'nb r' }, right || null));
   const el = h('div', { class: 'fade-in' }, nav, large ? h('h1', { class: 'ltitle' }, title) : null, large && sub ? h('p', { class: 'lsub' }, sub) : null, ...content);
@@ -175,10 +175,24 @@ export const sec = (label, action) => h('div', { class: 'sec' }, h('span', null,
 // ---------- router ----------
 const routes = [];
 const leave = [];
-let lastWasInternal = false;
 export const route = (re, fn) => routes.push([re, fn]);
 export const onLeave = (fn) => leave.push(fn);
-export const go = (path) => { lastWasInternal = true; location.hash = '#/' + path.replace(/^#?\/?/, ''); };
+export const go = (path) => { location.hash = '#/' + path.replace(/^#?\/?/, ''); };
+// Where you came from. Opening a page that is already on the trail cuts the trail back to it, so Back never loops between two screens.
+let trail = [], popping = false;
+function track(p) {
+  const i = trail.findLastIndex((x) => x.p === p);
+  if (i < 0) trail.push({ p, clean: document.readyState === 'complete' }); // while the page still loads the browser replaces its history entry instead of adding one
+  else if (i < trail.length - 1) { trail.length = i + 1; if (!popping) trail[i].clean = false; }
+  popping = false;
+}
+// Back: the screen before this one, or `parent` when the app was opened here. `skip` drops screens that make no sense to return to.
+export function goBack(parent = 'today') {
+  const here = trail.at(-1); let to = trail.at(-2); if (to && /^(setup|session\/done)/.test(to.p)) to = null;
+  const swap = () => { popping = false; trail.pop(); location.replace('#/' + (to?.p || parent)); };
+  if (!to || !here.clean) return swap();
+  popping = true; const was = location.hash; history.back(); setTimeout(() => { if (location.hash === was && trail.at(-1) === here) swap(); }, 400);
+}
 export const search = [];
 export const addSearch = (...items) => search.push(...items);
 const scrollMem = {};
@@ -188,7 +202,7 @@ export async function render() {
   const [p0, qs] = location.hash.replace(/^#\/?/, '').split('?');
   const path = p0 || 'today';
   Q = new URLSearchParams(qs || '');
-  scrollMem[curPath] = scrollY;
+  scrollMem[curPath] = scrollY; track(path + (qs ? '?' + qs : ''));
   while (leave.length) try { leave.pop()(); } catch (e) { console.error(e); }
   curPath = path;
   const view = $('#view');
@@ -205,7 +219,7 @@ export async function render() {
   const tab = TAB_OF[path.split('/')[0]] || path.split('/')[0];
   document.body.dataset.tab = tab;
   // Training screens fit one phone screen: no page scrolling, the board takes the space that is left.
-  document.body.classList.toggle('fit', /^(session$|play$|game\/|review\/solve|train\/(puzzles|vision|retest|opening\/|endgame\/|lesson\/))/.test(path));
+  document.body.classList.toggle('fit', /^(session$|play$|game\/|review\/solve|train\/(puzzles|fix|vision|retest|opening\/\w+\/|endgame\/|lesson\/))/.test(path));
   $$('.tabbar a').forEach((a) => { const on = a.dataset.tab === tab; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   window.scrollTo(0, path.includes('/') ? 0 : scrollMem[path] || 0);
   onScroll();

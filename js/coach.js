@@ -27,7 +27,7 @@ export function speakable(t) {
   return t.replace(/\b\d+\.(\.\.)?\s*(?=[KQRBN]?[a-h1-8]?x?[a-h][1-8]|O-O)/g, '').replace(/\.\.\./g, '').replace(/\?\?/g, ',').replace(/\b(NOT|AND)\b/g, (w) => w.toLowerCase()).replace(/O-O-O/g, 'castle long').replace(/O-O/g, 'castle').replace(/\b([KQRBN])([a-h1-8]?)(x?)([a-h][1-8])([+#?!]*)/g, (_, p, d, x, s, e) => N[p] + ' ' + (x ? 'takes ' : '') + s + (e.includes('+') ? ' check' : e.includes('#') ? ' mate' : '')).replace(/\b([a-h])x([a-h][1-8])/g, '$1 takes $2').replace(/([a-h][1-8])[-–](?=[a-h][1-8])/g, '$1, ').replace(/ [—–] /g, ', ').replace(/["“”]/g, '').replace(/\ba([1-8])\b/g, 'A$1').replace(/^[a-z]/, (c) => c.toUpperCase());
 }
 export const avatar = (color = 'w') => h('span', { class: 'cav', 'aria-hidden': 'true' }, h('i', { style: { backgroundImage: `url("${PIECES[color + 'n']}")` } }));
-// The bubble. say(line, { kick, right, tone, quiet, extra }): kick = small label on top, right = small text at its end.
+// The bubble. `voice` is what is spoken when it differs from the text. say(line, { kick, right, tone, quiet, extra }): kick = small label on top, right = small text at its end.
 export function coachBox({ kick = 'Coach', cls = '' } = {}) {
   let last = '';
   const k = h('span', { class: 'ck' }), r = h('span', { class: 'cr' }), p = h('p'); const x = h('div', { class: 'cx', hidden: true });
@@ -37,7 +37,9 @@ export function coachBox({ kick = 'Coach', cls = '' } = {}) {
   const step = () => { if (!el.isConnected || !el.closest('.tframe')) return; for (const c of ['long', 'xl', 'xs']) if (over()) el.classList.add(c); };
   const fit = () => { el.classList.remove('xs'); if (el.isConnected) step(); else requestAnimationFrame(step); };
   const api = { el, get text() { return last; },
-    say(line, { kick: kk, right, tone = '', quiet = false, extra = null } = {}) { last = one(line) || ''; p.textContent = last; el.classList.toggle('long', last.length > 74); el.classList.toggle('xl', last.length > 112); p.className = tone; if (kk != null) k.textContent = kk; if (right !== undefined) r.replaceChildren(right); x.hidden = !extra; x.replaceChildren(extra); fit(); if (!quiet) say(last, el); return api; },
+    say(line, { kick: kk, right, tone = '', quiet = false, extra = null, voice = null } = {}) { const t = one(line) || ''; last = one(voice) || t; p.textContent = t; el.classList.toggle('long', t.length > 74); el.classList.toggle('xl', t.length > 112); p.className = tone; if (kk != null) k.textContent = kk; if (right !== undefined) r.replaceChildren(right); x.hidden = !extra; x.replaceChildren(extra); fit(); if (!quiet) say(last, el); return api; },
+    // Remembers what the bubble shows now; calling the result shows it again, silently.
+    snap() { const t = p.textContent, c = p.className, kk = k.textContent, rr = [...r.childNodes], cl = ['long', 'xl'].map((x) => [x, el.classList.contains(x)]), v = last; return () => { hush(); p.textContent = t; p.className = c; k.textContent = kk; r.replaceChildren(...rr); cl.forEach(([x, on]) => el.classList.toggle(x, on)); last = v; fit(); }; },
     set(kk, right) { if (kk != null) k.textContent = kk; if (right !== undefined) r.replaceChildren(right); return api; } };
   k.textContent = kick; return api;
 }

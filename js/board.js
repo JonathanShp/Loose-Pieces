@@ -4,6 +4,7 @@ import { Chess } from '../vendor/chess.js';
 import { PIECES } from './pieces.js';
 import { L } from './coach.js';
 import { TIPS } from './data-lines.js';
+import { winPct } from './model.js';
 export { Chess };
 
 // ---------- Engine (Stockfish 19 lite, single-threaded WASM in a worker) ----------
@@ -17,11 +18,26 @@ function run(cmds, until) { return (chain = chain.then(() => new Promise((res) =
 const toScore = (l) => { const m = l.match(/score (cp|mate) (-?\d+)/); if (!m) return null; return m[1] === 'mate' ? (+m[2] > 0 ? 10000 - +m[2] : -10000 - +m[2]) : +m[2]; };
 // score is from the side to move, in centipawns (mate = +-10000 minus distance)
 // `only` limits the search to some moves (used to ask how good the second best move was).
-export async function analyse(fen, depth = 10, only = null) {
-  const lines = await run(['setoption name Skill Level value 20', 'position fen ' + fen, 'go depth ' + depth + (only ? ' searchmoves ' + only.join(' ') : '')], /^bestmove/);
+export async function analyse(fen, depth = 10, only = null, ms = 0) {
+  const lines = await run(['setoption name Skill Level value 20', 'position fen ' + fen, 'go depth ' + depth + (ms ? ' movetime ' + ms : '') + (only ? ' searchmoves ' + only.join(' ') : '')], /^bestmove/);
   let score = 0, pv = [];
   for (const l of lines) if (/ pv /.test(l)) { const s = toScore(l); if (s !== null) { score = s; pv = l.split(' pv ')[1].split(' '); } }
   return { score, best: (lines.at(-1).match(/bestmove (\S+)/) || [])[1], pv };
+}
+// Keeps looking at one position and reports after every deeper look: cb({ white, best, pv, depth }). `white` is the score from White's side.
+// Returns a function that stops it.
+export function live(fen, cb, max = 17) {
+  let on = true; const g = new Chess(fen), sign = g.turn() === 'w' ? 1 : -1;
+  (async () => { if (g.isGameOver()) return cb({ white: g.isCheckmate() ? -10000 * sign : 0, best: null, pv: [], depth: 99, over: true });
+    try { for (let d = 9; d <= max && on; d += 2) { const r = await analyse(fen, d, null, 2500); if (on) cb({ white: r.score * sign, best: r.best, pv: r.pv, depth: d }); } } catch { } })();
+  return () => { on = false; };
+}
+// "+1.3" or "M3" from your side.
+export const evalText = (cp) => (cp >= 9000 ? 'M' + (10000 - cp) : cp <= -9000 ? '-M' + (10000 + cp) : (cp > 0 ? '+' : cp < 0 ? '-' : '') + (Math.abs(cp) / 100).toFixed(1)).replace(/^-?M0$/, '#');
+// The evaluation bar: your winning chances on the left, the engine's number on the right. set(white) takes the score from White's side.
+export function evalBar(me) {
+  const a = h('b'), i = h('i'), b = h('b'); const el = h('div', { class: 'ebar ' + me, role: 'img' }, a, h('span', null, i), b); let cp = null;
+  return { el, get cp() { return cp; }, set(white) { el.classList.toggle('wait', white == null); if (white == null) { cp = null; a.textContent ||= 'You'; b.textContent ||= '...'; return; } cp = me === 'w' ? white : -white; const p = Math.round(winPct(cp)); a.textContent = `You ${p}%`; b.textContent = evalText(cp); i.style.width = (cp >= 9000 ? 100 : cp <= -9000 ? 0 : Math.max(3, Math.min(97, p))) + '%'; el.setAttribute('aria-label', `Your winning chances ${p}%, evaluation ${evalText(cp)}`); } };
 }
 export const LEVELS = [
   { n: 'Beginner', elo: '~400', skill: 0, depth: 1, rnd: .35 }, { n: 'Novice', elo: '~600', skill: 0, depth: 2, rnd: .18 }, { n: 'Casual', elo: '~800', skill: 1, depth: 3, rnd: .08 },

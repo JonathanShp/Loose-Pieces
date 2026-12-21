@@ -49,6 +49,7 @@ export const L = {
   },
   cls: { b: ['Brilliant. You gave something up, and it works.'], g: ['Great move. It was the only good one.'], t: ['Best move.'] }, clsThem: { b: ['They found a brilliant sacrifice.'], x: ['They slipped here. This is your chance.'], m: ['They gave you a chance here.'] },
   sumB: ['You played a brilliant move. Let us look at it.'], sumGood: ['Clean game. Here are the moments that mattered.'], sumBad: ['Let us see where this one turned.'], scanGame: ['Give me a moment. I am going through your game.'],
+  learned: ['Here is what I take from this game into your training.'], similar: ['Now some new ones with the same idea.'], ownGame: ['First, positions from your own games.'],
   rushed: ['You moved very fast here. Count to five first.'], better: ['This was the move.'],
   gameW: ['You won this one. Here is where it could have been easier.'], gameL: ['Let us see where this one turned.'], gameD: ['A draw. Here is where you could have had more.'], gameClean: ['A clean game. No big mistakes.'], gameEnd: ['Now you find the better moves.'],
   review: ['This is from your own game. Find a better move.'], reviewOk: ['Much better.'], reviewNo: ['That is not better. What do they do next?'],
@@ -56,7 +57,8 @@ export const L = {
   // Playing against the coach
   playStart: ['Let us play. I will stop you if something goes wrong.'], playGood: ['Good move.'], playBest: ['That is the best move.'], playOops: ['Careful. Want to take that back?'], playWon: ['Checkmate. Well played.'], playLost: ['I got you this time. Let us look at it later.'], playDraw: ['A draw. Fair enough.'], playBetter: ['You came out ahead. Well played.'], playWorse: ['You ended up worse here. Try it once more.'], playEven: ['Even position. That is fine.'],
   // Openings and endgames
-  drill: ['Play your side from memory.'], drillNo: ['Not in this line. Try again.'], drillHelp: ['The lit piece moves.'], drillClean: ['Clean run. Three of those on different days and you own it.'], drillKnown: ['You know this line.'], drillDone: ['You got there. One more time without help.'], lineDone: ['That is the line. Now you play it.'], use: ['When they leave the line, follow the plan.'],
+  undone: ['Taken back. Try something else.'], follow: ['Follow the arrow for now.'],
+  drill: ['Play your side from memory.'], drillNo: ['Not in this line. Try again.'], drillHelp: ['The lit piece moves.'], drillClean: ['Clean run. Three of those on different days and you own it.'], drillKnown: ['You know this line.'], drillDone: ['You got there. One more time without help.'], lineDone: ['That is the whole line. Now try it from memory.'], use: ['When they leave the line, follow the plan.'],
   goal: { mate: 'Checkmate them.', promote: 'Make a new queen.', promoteSafe: 'Make a queen and keep it.', hold: 'Do not lose. Hold the draw.' }, endWon: ['Done. That is how it goes.'], endLost: ['Not this time. Try again.'],
   // Habits seen in your games
   rush: 'You lose points on fast moves. Slow down when something can be taken.', late: 'You run short of time. Spend it earlier, on the big moments.', thrown: 'You reach winning positions and let them go. Trade pieces when ahead.', trendUp: { hang: 'You are leaving far fewer pieces loose. That is the biggest step there is.' },

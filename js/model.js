@@ -8,7 +8,7 @@
 // - Mixed practice beats blocked practice when ideas look alike: Brunmair & Richter 2019.
 // - Players who think longer blunder more, so time alone is never called a mistake: Anderson, Kleinberg & Mullainathan 2016.
 // The importance table and the pacing constants are coaching judgement, kept in CFG.
-export const CFG = { G0: 1000, VG0: 250 ** 2, V0: 120 ** 2, NOISE: 80 ** 2, VGmin: 40 ** 2, Vmin: 60 ** 2, driftG: 100, driftS: 225, pseudo: 8, gameHalf: 12, dayHalf: 90, gapDiv: 200, cap: .25, floor: .02 };
+export const CFG = { G0: 1000, VG0: 250 ** 2, V0: 120 ** 2, NOISE: 80 ** 2, VGmin: 40 ** 2, Vmin: 60 ** 2, driftG: 100, driftS: 225, pseudo: 5, gameHalf: 12, dayHalf: 90, gapDiv: 200, cap: .25, floor: .02 };
 const Q = Math.log(10) / 400; const DAY = 864e5;
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -96,6 +96,7 @@ export function addGame(c, id, { t, errors, moves, line = null }) {
   for (const e of errors) if (e.loss >= 5) loss[e.skill] = Math.min(40, (loss[e.skill] || 0) + e.loss);
   const n = {}; for (const e of errors) if (e.loss >= 10) n[e.skill] = (n[e.skill] || 0) + 1;
   c.games[id] = { t, loss, n, moves, line, rush: errors.filter((e) => e.rushed).length, late: errors.filter((e) => e.low).length, thrown: errors.some((e) => e.thrown) ? 1 : 0, open: errors.filter((e) => e.ply <= 24).reduce((a, e) => a + e.loss, 0) };
+  if (Object.keys(c.games).length <= 12) c.piDay = c.pi = null; // the first games may change the plan at once, later ones move it gently
   const ids = Object.keys(c.games).sort((a, b) => c.games[b].t - c.games[a].t); for (const x of ids.slice(80)) delete c.games[x];
 }
 export const gamesNew = (c) => Object.values(c.games).sort((a, b) => b.t - a.t);
@@ -151,7 +152,7 @@ export function forecast(c, w, n, first) { const cr = { ...c.credit }; const out
 // ---------- 4. what the coach notices ----------
 // Errors per game for a skill: the last 10 games against the 10 before, with pseudo-counts so tiny samples say nothing.
 export function errorTrend(c, s) { const g = gamesNew(c); const r = (a) => a.reduce((x, y) => x + (y.n?.[s] || 0), 0) / Math.max(1, a.length); const A = g.slice(0, 10), B = g.slice(10, 20); return { now: r(A), before: B.length ? r(B) : null, better: B.length >= 5 && r(A) < r(B) * .85, worse: B.length >= 5 && r(A) > r(B) * 1.2 }; }
-export const confident = (c) => Object.keys(c.games).length >= 5;
+export const confident = (c) => Object.keys(c.games).length >= 3;
 // The top costs in real games, only once there is enough evidence to say so.
 export function topCosts(c, rating, n = 3, now = Date.now()) { if (!confident(c)) return []; const L = lossShare(c, rating, now); return IDS.filter((s) => gamesNew(c).some((g) => g.loss[s])).sort((a, b) => L[b] - L[a]).slice(0, n).map((s) => ({ s, share: L[s], games: gamesNew(c).slice(0, 10).filter((g) => g.n?.[s]).length })); }
 export function habits(c) { const g = gamesNew(c).slice(0, 10); const sum = (k) => g.reduce((a, x) => a + (x[k] || 0), 0); return { rush: sum('rush') >= 5, late: sum('late') >= 5, thrown: sum('thrown') >= 3, n: g.length }; }

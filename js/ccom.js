@@ -2,8 +2,9 @@
 // Requests go one at a time (parallel requests can get 429). A finished game can take a while to appear there.
 import { h, S, save, sfx, haptic, onLeave } from './core.js';
 import { Chess, Board, analyse, sound, moveLabel, scanBar } from './board.js';
-import { scanGame } from './analyze.js';
+import { scanGame, AN_V } from './analyze.js';
 import { L } from './coach.js';
+import { whyWrong } from './explain.js';
 import * as M from './model.js';
 
 const API = 'https://api.chess.com/pub/player/';
@@ -20,6 +21,8 @@ export async function checkUser(name) {
 }
 const DRAWS = ['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient'];
 export const clsOf = (gm) => gm.cl || 'rapid';
+// Analysed with the current rules (older results are redone).
+export const fresh = (gm) => gm.an?.v === AN_V;
 const isRapid = (g) => clsOf(g) === 'rapid';
 // Pull your games: on the first sync the last 6 months, after that only months since the last sync.
 // Rapid games drive the rating and the coach. The other speeds are kept too, so any game can be reviewed.
@@ -73,7 +76,7 @@ export const gameByKey = (k) => C().games.find((g) => gameKey(g) === k);
 // One job per game, shared by the background queue and the review screen. The background waits while you train or the app is hidden.
 const jobs = new Map(); let urgent = null; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export function ensure(gm, onProgress) {
-  if (gm.an?.cls) return Promise.resolve(gm.an);
+  if (fresh(gm)) return Promise.resolve(gm.an);
   let j = jobs.get(gm.id);
   if (!j) {
     j = { subs: new Set() }; jobs.set(gm.id, j);
@@ -84,18 +87,20 @@ export function ensure(gm, onProgress) {
   return j.p;
 }
 function store(gm, r) {
-  const c = M.initCoach(S); const first = !gm.done; gm.an = { ev: r.ev, cls: r.cls || '-', best: r.best, errors: r.errors.map(({ fen, ...e }) => e) };
-  // Only rapid games teach the coach (that is the goal). With no rapid games at all, slower blitz and daily games do.
-  if (isRapid(gm) || (!C().hist.length && clsOf(gm) !== 'bullet')) M.addGame(c, gm.id, { t: gm.t, errors: r.errors, moves: r.moves, line: r.line });
-  if (first) for (const e of r.errors.filter((x) => x.loss >= 10 && x.cp[0] > -500).sort((a, b) => b.loss - a.loss).slice(0, 4)) {
-    const id = gm.id + '#' + e.ply; if (S.review.some((x) => x.id === id)) continue;
-    S.review.push({ id, fen: e.fen, best: e.best, bestSan: e.bestSan, played: e.san, ply: e.ply, url: gm.id, t: gm.t, due: Date.now(), k: 0, me: gm.me, skill: e.skill, why: e.why });
+  const c = M.initCoach(S); gm.an = { v: r.v, ev: r.ev, cp: r.cp, cls: r.cls || '-', best: r.best, why: r.why, line: r.line, off: r.off, errors: r.errors.map(({ fen, ...e }) => e) };
+  // Every game teaches the coach, except bullet: those mistakes are mostly the clock.
+  if (clsOf(gm) !== 'bullet') M.addGame(c, gm.id, { t: gm.t, errors: r.errors, moves: r.moves, line: r.line });
+  // Your mistakes become exercises. Ones you never solved are replaced when a game is analysed again; ones you already fixed stay fixed.
+  S.review = S.review.filter((x) => x.k || !x.id.startsWith(gm.id + '#'));
+  for (const e of r.errors.filter((x) => x.loss >= 10 && x.cp[0] > -500).sort((a, b) => b.loss - a.loss).slice(0, 4)) {
+    const id = gm.id + '#' + e.ply; if (S.review.some((x) => x.id === id) || gm.fixed?.includes(e.ply)) continue;
+    S.review.push({ id, fen: e.fen, best: e.best, bestSan: e.bestSan, played: e.san, uci: e.uci, line: e.line, theirs: e.theirs, reply: e.reply, cp: e.cp, opp: gm.oppName, ply: e.ply, url: gm.id, t: gm.t, due: Date.now(), k: 0, me: gm.me, skill: e.skill, why: e.why });
   }
   if (S.review.length > 60) S.review = S.review.sort((a, b) => b.t - a.t).slice(0, 60);
   gm.done = true; save(); dispatchEvent(new CustomEvent('analyzed', { detail: gm }));
 }
 let running = false;
-export const waiting = () => C().games.filter((g) => isRapid(g) && !g.an).slice(-20).filter((g) => g.t * 1000 > Date.now() - 90 * DAY).reverse();
+export const waiting = () => C().games.filter((g) => clsOf(g) !== 'bullet' && !fresh(g)).slice(-20).filter((g) => g.t * 1000 > Date.now() - 90 * DAY).reverse();
 export async function autoAnalyze(max = 6) {
   if (running || S.auto === false) return; running = true;
   try { await wait(1500); for (let n = 0; n < max; n++) { const gm = waiting()[0]; if (!gm) break; await ensure(gm); } }
@@ -103,12 +108,12 @@ export async function autoAnalyze(max = 6) {
 }
 export const isScanning = () => running && waiting().length > 0;
 export const reviewDue = () => S.review.filter((r) => r.due <= Date.now()).sort((a, b) => a.due - b.due);
-export const latestGame = () => C().games.filter((g) => g.an?.cls?.length > 9 && clsOf(g) !== 'bullet').at(-1) || null;
+export const latestGame = () => C().games.filter((g) => fresh(g) && g.an.cls.length > 9 && clsOf(g) !== 'bullet').at(-1) || null;
 
 // One position from your own game: find something better. Any move within 5 points of the best counts.
 export function reviewView(R, { onDone, coach } = {}) {
   const g = new Chess(R.fen); let finished = false, missed = false, checking = false, help = 0; const when = R.t ? new Date(R.t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
-  coach.say(L.review, { kick: 'You played ' + moveLabel(R.ply, R.played), right: when });
+  coach.say(L.review, { kick: 'You played ' + moveLabel(R.ply, R.played) + (R.opp ? ' vs ' + R.opp : ''), right: when });
   const board = Board({ game: () => g, orient: R.me, canMove: (c) => !finished && !checking && c === R.me, onMove: async (mv) => {
     const t = new Chess(g.fen()); let m; try { m = t.move(mv); } catch { return board.draw(); }
     let ok = m.from + m.to === R.best.slice(0, 4) || t.isCheckmate();
@@ -118,9 +123,9 @@ export function reviewView(R, { onDone, coach } = {}) {
   } });
   const bar = scanBar(board, () => g);
   const done = (san) => {
-    const first = !missed; if (first) { R.k++; if (R.k >= 3) S.review = S.review.filter((x) => x !== R); else R.due = Date.now() + [3, 10][R.k - 1] * DAY; } else { R.k = 0; R.due = Date.now() + DAY; }
-    if (R.skill) M.update(M.initCoach(S), R.skill, 1000, first, { w: .5 }); save(); const why = R.skill && L.game[R.skill + ':' + R.why];
-    coach.say(why && !first ? why : L.reviewOk, { kick: san, right: san === R.bestSan ? 'Best move' : 'Best: ' + R.bestSan, tone: 'good' }); onDone?.(first);
+    const first = !missed; if (first) { R.k++; if (R.k >= 3) { S.review = S.review.filter((x) => x !== R); const gm = C().games.find((x) => x.id === R.url); if (gm) (gm.fixed ||= []).push(R.ply); } else R.due = Date.now() + [3, 10][R.k - 1] * DAY; } else { R.k = 0; R.due = Date.now() + DAY; }
+    if (R.skill) M.update(M.initCoach(S), R.skill, 1000, first, { w: .5 }); save(); const w = R.uci && R.cp ? whyWrong({ ...R, san: R.played }, R.fen) : null;
+    coach.say(w ? w.good : L.reviewOk, { voice: L.reviewOk, kick: san, right: san === R.bestSan ? 'Best move' : 'Best: ' + R.bestSan, tone: 'good' }); onDone?.(first);
   };
   return { board, scan: bar.el, get fen() { return g.fen(); }, hint: () => { if (finished) return; missed = true; help++; if (help === 1) { coach.say(L.hintPiece); board.mark({ [R.best.slice(0, 2)]: 'hint' }); } else { coach.say(L.shown); board.arrows([[R.best.slice(0, 2), R.best.slice(2, 4), 'g']]); } } };
 }
