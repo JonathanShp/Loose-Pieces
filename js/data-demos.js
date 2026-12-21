@@ -380,7 +380,7 @@ export const DEMOS = {
   t49: [
     {"f":"r4rk1/1p3ppp/p2p1b2/4p3/4P3/2N5/PPP2PPP/R3R1K1 w - - 0 1","s":"Look at the square d5. No Black pawn can ever attack it.","a":["d5y"]},
     {"f":"r4rk1/1p3ppp/p2p1b2/4p3/4P3/2N5/PPP2PPP/R3R1K1 w - - 0 1","s":"Our pawn protects that square, and our knight can jump in.","a":["e4d5g","c3d5g"]},
-    {"f":"r4rk1/1p3ppp/p2p1b2/3Np3/4P3/8/PPP2PPP/R3R1K1 b - - 1 1","s":"The knight sits in the middle, and no pawn can chase it away.","a":["d5f6g","d5c7g","d5b6g","d5e7g"],"l":"c3d5"},
+    {"f":"r4rk1/1p3ppp/p2p1b2/3Np3/4P3/8/PPP2PPP/R3R1K1 b - - 1 1","s":"The knight sits in the middle, and no pawn can chase it away.","a":["d5f6g","d5c7g"],"l":"c3d5"},
     {"f":"2r1r1k1/1p3ppp/p1b1p3/4P3/4N3/1P6/P4PPP/R2R2K1 w - - 0 1","s":"Your turn. Find the best home for your knight.","q":["e4d6"],"y":"Knight to d6. No pawn can chase it, and it attacks both rooks."}
   ],
   t50: [

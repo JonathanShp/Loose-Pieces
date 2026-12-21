@@ -124,23 +124,28 @@ export function aims(g, sq, max = 3) {
   const center = hit.filter((t) => ['d4', 'e4', 'd5', 'e5'].includes(t) && !g.get(t));
   return [...foe, ...weak, ...center].slice(0, max);
 }
-// Arrows for a move just played: what the moved piece now aims at. The move itself shows on the coloured squares.
+// Arrows for a move just played: only what it really threatens (the king, or a piece it would win), two at most.
+// With no threat, one arrow at f7/f2 if it aims there. Otherwise none: the move itself shows on the coloured squares.
 export function moveArrows(g, m, mine) {
   if (!m) return [];
   const out = []; if (m.flags.includes('k') || m.flags.includes('q')) return out;
-  for (const t of aims(g, m.to)) out.push([m.to, t, mine ? 'g' : 'r']);
+  const all = aims(g, m.to, 9), foe = m.color === 'w' ? 'b' : 'w';
+  const real = all.filter((t) => { const p = g.get(t); return p && p.color === foe && (p.type === 'k' || VAL[p.type] > VAL[m.promotion || m.piece] || !g.attackers(t, foe).length); });
+  const weak = all.filter((t) => t === (m.color === 'w' ? 'f7' : 'f2'));
+  for (const t of real.length ? real.slice(0, 2) : weak) out.push([m.to, t, mine ? 'g' : 'r']);
   return out;
 }
 // Checks, captures and threats, as arrows. Threats are the other side's captures that win something, and their checks.
 export function scan(g) {
   const ms = g.moves({ verbose: true });
   const checks = ms.filter((m) => /[+#]/.test(m.san)).map((m) => [m.from, m.to, 'g']);
-  const caps = ms.filter((m) => m.captured).map((m) => [m.from, m.to, 'g']);
+  const big = (a, b) => (VAL[b.captured] || 0) - VAL[b.piece] / 10 - (VAL[a.captured] || 0) + VAL[a.piece] / 10; // biggest prize first
+  const caps = ms.filter((m) => m.captured).sort(big).map((m) => [m.from, m.to, 'g']);
   const f = flipped(g); let threats = [];
   if (f && !g.inCheck()) {
     const me = g.turn();
     threats = f.moves({ verbose: true }).filter((m) => /[+#]/.test(m.san) || (m.captured && (VAL[m.captured] > VAL[m.piece] || !g.isAttacked(m.to, me) || f.attackers(m.to, me === 'w' ? 'b' : 'w').length > g.attackers(m.to, me).length)))
-      .map((m) => [m.from, m.to, 'r']);
+      .sort(big).map((m) => [m.from, m.to, 'r']);
   }
   const uniq = (a) => a.filter((x, i) => a.findIndex((y) => y[0] === x[0] && y[1] === x[1]) === i);
   return { checks: uniq(checks), caps: uniq(caps), threats: uniq(threats) };
@@ -184,14 +189,15 @@ export const moveLabel = (ply, san) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '
 // ---------- Puzzle view ----------
 // P = { fen, sol: [uci...] (solver moves at even indexes, replies at odd), pre: optional uci played first by the opponent, prompt }
 // Any checkmating move counts, even if it is not the stored one.
-// The Scan row: tap Checks, Captures or Threats to draw them all as arrows. Tap again to clear.
+// The Scan row: tap Checks, Captures or Threats to draw them, three arrows at a time. Tap again for the next ones, then to clear.
 export function scanBar(board, getG, { base = () => [] } = {}) {
-  let on = null;
+  let on = null, from = 0; const MAX = 3;
   const el = h('div', { class: 'scan', role: 'group', 'aria-label': 'Scan the board' });
   const kinds = [['checks', 'Checks'], ['caps', 'Captures'], ['threats', 'Threats']];
   const draw = () => { const s = scan(getG());
     el.replaceChildren(...kinds.map(([k, l]) => h('button', { class: (on === k ? 'on' : '') + (k === 'threats' ? ' them' : ''), 'aria-pressed': String(on === k),
-      onclick: () => { on = on === k ? null : k; board.arrows(on ? (s[k].length ? s[k] : []) : base()); draw(); } }, l, h('b', null, String(s[k].length))))); };
+      onclick: () => { if (on !== k) { on = k; from = 0; } else if (from + MAX < s[k].length) from += MAX; else on = null; board.arrows(on ? s[k].slice(from, from + MAX) : base()); draw(); } }, l,
+      h('b', null, on === k && s[k].length > MAX ? `${Math.min(from + MAX, s[k].length)}/${s[k].length}` : String(s[k].length))))); };
   draw();
   return { el, refresh() { on = null; draw(); }, get on() { return on; } };
 }
